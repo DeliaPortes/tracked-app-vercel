@@ -9,4 +9,10 @@ if [ "$port" != "10000" ]; then
         /etc/apache2/sites-available/000-default.conf
 fi
 
+if [ -n "${TRACKED_INITIAL_ADMIN_NAME:-}" ] \
+    || [ -n "${TRACKED_INITIAL_ADMIN_EMAIL:-}" ] \
+    || [ -n "${TRACKED_INITIAL_ADMIN_PASSWORD:-}" ]; then
+    php artisan db:seed --class=InitialAdminSeeder --force
+fi
+
 exec "$@"
