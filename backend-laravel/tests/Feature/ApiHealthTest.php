@@ -2,7 +2,10 @@
 
 namespace Tests\Feature;
 
+use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Tests\TestCase;
 
 class ApiHealthTest extends TestCase
@@ -30,6 +33,34 @@ class ApiHealthTest extends TestCase
             ->assertExactJson([
                 'status' => 'ok',
                 'database' => 'connected',
+            ]);
+    }
+
+    public function test_health_failure_logs_ssl_diagnostics_without_exposing_the_ca_path(): void
+    {
+        $caPath = '/etc/secrets/aiven-ca.pem';
+        config(['database.connections.mysql.options' => [\PDO::MYSQL_ATTR_SSL_CA => $caPath]]);
+
+        DB::shouldReceive('select')
+            ->once()
+            ->with('SELECT 1')
+            ->andThrow(new QueryException('mysql', 'SELECT 1', [], new \PDOException('Connection failed')));
+
+        Log::shouldReceive('error')
+            ->once()
+            ->with('TrackEd database readiness check failed.', \Mockery::on(
+                fn (array $context): bool => $context['ssl_ca_path_configured'] === true
+                    && $context['ssl_ca_file_readable'] === is_readable($caPath)
+                    && $context['pdo_mysql_loaded'] === extension_loaded('pdo_mysql')
+                    && $context['openssl_loaded'] === extension_loaded('openssl')
+                    && ! in_array($caPath, $context, true),
+            ));
+
+        $this->getJson('/api/health')
+            ->assertServiceUnavailable()
+            ->assertExactJson([
+                'status' => 'degraded',
+                'database' => 'unavailable',
             ]);
     }
 

@@ -28,8 +28,16 @@ Route::get('/health', function () {
     try {
         DB::select('SELECT 1');
     } catch (QueryException $exception) {
+        $sslCaPath = array_values(config('database.connections.mysql.options', []))[0] ?? null;
+
         Log::error('TrackEd database readiness check failed.', [
             'exception' => $exception,
+            'pdo_mysql_loaded' => extension_loaded('pdo_mysql'),
+            'openssl_loaded' => extension_loaded('openssl'),
+            'ssl_ca_path_configured' => is_string($sslCaPath) && $sslCaPath !== '',
+            'ssl_ca_file_readable' => is_string($sslCaPath)
+                && $sslCaPath !== ''
+                && is_readable($sslCaPath),
         ]);
 
         return response()->json([
