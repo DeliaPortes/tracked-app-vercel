@@ -85,7 +85,7 @@ class ApiCommunicationAndDashboardTest extends TestCase
             ->assertForbidden();
     }
 
-    public function test_announcements_are_audience_scoped_and_admin_managed(): void
+    public function test_announcements_are_audience_scoped_and_teacher_managed_by_author(): void
     {
         $this->seedSchool();
         DB::table('announcements')->insert([
@@ -105,14 +105,45 @@ class ApiCommunicationAndDashboardTest extends TestCase
             ->assertOk()
             ->assertJsonCount(2);
         Auth::forgetGuards();
-        $this->postJson('/api/announcements', [
-            'title' => 'Not allowed',
-            'body' => 'Must be admin',
-        ], $this->auth($teacher))->assertForbidden();
+        $teacherHeaders = $this->auth($teacher);
+        $teacherCreated = $this->postJson('/api/announcements', [
+            'title' => 'Class project',
+            'body' => 'Prepare a short presentation.',
+            'audience' => 'parent',
+            'priority' => 'high',
+            'category' => 'academic',
+            'pinned' => true,
+        ], $teacherHeaders)
+            ->assertCreated()
+            ->assertJsonPath('author_role', 'teacher')
+            ->assertJsonPath('category', 'academic')
+            ->assertJsonPath('pinned', true)
+            ->assertJsonPath('can_manage', true);
+        Auth::forgetGuards();
+
+        $teacherAnnouncementId = $teacherCreated->json('id');
+        $this->putJson('/api/announcements/'.$teacherAnnouncementId, [
+            'title' => 'Updated class project',
+        ], $teacherHeaders)->assertOk()->assertJsonPath('title', 'Updated class project');
+        Auth::forgetGuards();
+
+        $otherTeacher = $this->makeUser('teacher', 'T002', 'otherteacher@example.test');
+        $otherAnnouncement = $this->postJson('/api/announcements', [
+            'title' => 'Other class update',
+            'body' => 'Owned by another teacher.',
+        ], $this->auth($otherTeacher))->assertCreated();
+        Auth::forgetGuards();
+        $this->deleteJson('/api/announcements/'.$otherAnnouncement->json('id'), [], $teacherHeaders)
+            ->assertForbidden();
         Auth::forgetGuards();
 
         $admin = $this->makeUser('admin', 'A001', 'admin@example.test');
         $headers = $this->auth($admin);
+        $this->putJson('/api/announcements/'.$teacherAnnouncementId, [
+            'title' => 'Changed by admin',
+        ], $headers)->assertOk();
+        Auth::forgetGuards();
+
         $created = $this->postJson('/api/announcements', [
             'title' => 'School update',
             'body' => 'Important update',
@@ -130,6 +161,10 @@ class ApiCommunicationAndDashboardTest extends TestCase
             ->assertJsonPath('title', 'Updated');
         Auth::forgetGuards();
         $this->deleteJson('/api/announcements/'.$id, [], $headers)
+            ->assertOk()
+            ->assertExactJson(['message' => 'Announcement deleted.']);
+
+        $this->deleteJson('/api/announcements/'.$teacherAnnouncementId, [], $teacherHeaders)
             ->assertOk()
             ->assertExactJson(['message' => 'Announcement deleted.']);
     }
@@ -183,21 +218,103 @@ class ApiCommunicationAndDashboardTest extends TestCase
             'title' => 'Writing',
             'subject' => 'English',
             'description' => 'Write a paragraph',
+            'workType' => 'project',
             'assignmentDate' => '2026-10-30',
             'dueDate' => '2026-11-02',
         ], $headers)
             ->assertCreated()
             ->assertJsonPath('author', 'Teacher One')
             ->assertJsonPath('grade', 'Grade 1')
-            ->assertJsonPath('section', 'Sampaguita');
+            ->assertJsonPath('section', 'Sampaguita')
+            ->assertJsonPath('work_type', 'project');
         $this->assertDatabaseHas('assignments', [
             'id' => $created->json('id'),
             'teacher_id' => 'T001',
         ]);
         Auth::forgetGuards();
 
+        $this->putJson('/api/assignments/'.$created->json('id'), [
+            'title' => 'Updated writing project',
+            'subject' => 'English',
+            'description' => 'Write a revised paragraph.',
+            'workType' => 'assignment',
+            'assignmentDate' => '2026-10-31',
+            'dueDate' => '2026-11-03',
+        ], $headers)
+            ->assertOk()
+            ->assertJsonPath('title', 'Updated writing project')
+            ->assertJsonPath('work_type', 'assignment');
+        $this->assertDatabaseHas('assignments', [
+            'id' => $created->json('id'),
+            'title' => 'Updated writing project',
+            'description' => 'Write a revised paragraph.',
+        ]);
+        Auth::forgetGuards();
+
+        $otherTeacher = $this->makeUser('teacher', 'T002', 'otherteacher@example.test');
+        $this->putJson('/api/assignments/'.$created->json('id'), [
+            'title' => 'Unauthorized update',
+            'subject' => 'English',
+            'description' => 'Should not change.',
+            'workType' => 'project',
+            'assignmentDate' => '2026-10-31',
+        ], $this->auth($otherTeacher))->assertForbidden();
+        Auth::forgetGuards();
+        $this->deleteJson('/api/assignments/'.$created->json('id'), [], $this->auth($otherTeacher))
+            ->assertForbidden();
+        Auth::forgetGuards();
+        $this->deleteJson('/api/assignments/'.$created->json('id'), [], $headers)
+            ->assertOk()
+            ->assertExactJson(['message' => 'Assignment deleted.']);
+        Auth::forgetGuards();
+
         $admin = $this->makeUser('admin', 'A001', 'admin@example.test');
         $this->getJson('/api/assignments', $this->auth($admin))->assertForbidden();
+    }
+
+    public function test_grade_descriptions_are_saved_by_quarter_and_scoped_to_students(): void
+    {
+        $this->seedSchool();
+        $this->seedStudent('S001', 'T001', 'P001', 'Grade 1', 'Sampaguita');
+        $this->seedStudent('S002', 'T002', 'P002', 'Grade 2', 'Rosal');
+        $teacher = $this->makeUser('teacher', 'T001', 'teacher@example.test');
+        $teacherHeaders = $this->auth($teacher);
+
+        $this->putJson('/api/grade-descriptions', [
+            'quarter' => 'Q2',
+            'descriptions' => [
+                'S001' => 'Participates actively in class.',
+            ],
+        ], $teacherHeaders)
+            ->assertOk()
+            ->assertExactJson(['message' => 'Grade descriptions saved.']);
+        Auth::forgetGuards();
+
+        $this->getJson('/api/grade-descriptions', $teacherHeaders)
+            ->assertOk()
+            ->assertJsonCount(1)
+            ->assertJsonPath('0.student_id', 'S001')
+            ->assertJsonPath('0.quarter', 'Q2')
+            ->assertJsonPath('0.description', 'Participates actively in class.');
+        Auth::forgetGuards();
+
+        $this->putJson('/api/grade-descriptions', [
+            'quarter' => 'Q3',
+            'descriptions' => ['S002' => 'Other class observation.'],
+        ], $teacherHeaders)->assertForbidden();
+        Auth::forgetGuards();
+
+        $this->putJson('/api/grade-descriptions', [
+            'quarter' => 'Q4',
+            'descriptions' => ['S001' => 'Out of range quarter.'],
+        ], $teacherHeaders)->assertUnprocessable();
+        Auth::forgetGuards();
+
+        $parent = $this->makeUser('parent', 'P001', 'parent@example.test');
+        $this->getJson('/api/grade-descriptions', $this->auth($parent))
+            ->assertOk()
+            ->assertJsonCount(1)
+            ->assertJsonPath('0.description', 'Participates actively in class.');
     }
 
     public function test_notifications_filter_by_role_and_mark_role_visible_records_read(): void

@@ -47,6 +47,7 @@ class AssignmentController extends Controller
             'title' => ['required', 'string', 'max:160'],
             'subject' => ['required', 'string', 'max:100'],
             'description' => ['required', 'string'],
+            'workType' => ['sometimes', 'required', 'string', 'in:assignment,project'],
             'assignmentDate' => ['required', 'date_format:Y-m-d'],
             'dueDate' => ['sometimes', 'nullable', 'date_format:Y-m-d', 'after_or_equal:assignmentDate'],
         ]);
@@ -56,6 +57,7 @@ class AssignmentController extends Controller
             'section' => $teacher->section,
             'title' => trim($data['title']),
             'subject' => trim($data['subject']),
+            'work_type' => $data['workType'] ?? 'assignment',
             'description' => trim($data['description']),
             'assignment_date' => $data['assignmentDate'],
             'due_date' => $data['dueDate'] ?? null,
@@ -68,5 +70,58 @@ class AssignmentController extends Controller
             ->where('a.id', $id)
             ->select('a.*', 't.name as author')
             ->first(), 201);
+    }
+
+    public function update(Request $request, string $assignment): JsonResponse
+    {
+        $record = DB::table('assignments')->where('id', $assignment)->first();
+        abort_if(! $record, 404, 'Assignment not found.');
+        abort_unless(
+            $request->user()->role === 'teacher'
+                && $record->teacher_id === $request->user()->linked_id,
+            403,
+            'Not allowed.'
+        );
+
+        $data = $request->validate([
+            'title' => ['required', 'string', 'max:160'],
+            'subject' => ['required', 'string', 'max:100'],
+            'description' => ['required', 'string'],
+            'workType' => ['required', 'string', 'in:assignment,project'],
+            'assignmentDate' => ['required', 'date_format:Y-m-d'],
+            'dueDate' => ['sometimes', 'nullable', 'date_format:Y-m-d', 'after_or_equal:assignmentDate'],
+        ]);
+
+        DB::table('assignments')->where('id', $assignment)->update([
+            'title' => trim($data['title']),
+            'subject' => trim($data['subject']),
+            'description' => trim($data['description']),
+            'work_type' => $data['workType'],
+            'assignment_date' => $data['assignmentDate'],
+            'due_date' => $data['dueDate'] ?? null,
+            'updated_at' => now(),
+        ]);
+
+        return response()->json(DB::table('assignments as a')
+            ->join('teachers as t', 't.id', '=', 'a.teacher_id')
+            ->where('a.id', $assignment)
+            ->select('a.*', 't.name as author')
+            ->first());
+    }
+
+    public function destroy(Request $request, string $assignment): JsonResponse
+    {
+        $record = DB::table('assignments')->where('id', $assignment)->first();
+        abort_if(! $record, 404, 'Assignment not found.');
+        abort_unless(
+            $request->user()->role === 'teacher'
+                && $record->teacher_id === $request->user()->linked_id,
+            403,
+            'Not allowed.'
+        );
+
+        DB::table('assignments')->where('id', $assignment)->delete();
+
+        return response()->json(['message' => 'Assignment deleted.']);
     }
 }

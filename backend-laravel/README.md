@@ -103,6 +103,16 @@ create a parallel schema. Run migrations only against the new, blank
 is ready. Keep `.env`, CA certificates, and all database credentials out of
 source control.
 
+## Academic and communication API deployment
+
+Teachers can post announcements and manage their own assignment/project posts.
+Grade entry saves both scores and quarter descriptions through the API. These
+features require the migration
+`2026_10_31_000000_add_announcement_assignment_and_grade_descriptions`.
+Render startup does not run migrations automatically. Apply pending migrations
+only after confirming the service targets the separate `tracked_app_laravel`
+schema, never the legacy PHP database.
+
 ## Push-notification integration status
 
 The authenticated `POST /api/devices` and owner-only

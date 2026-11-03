@@ -8,6 +8,7 @@ use App\Http\Controllers\Api\ClassController;
 use App\Http\Controllers\Api\DashboardController;
 use App\Http\Controllers\Api\DeviceController;
 use App\Http\Controllers\Api\GradeController;
+use App\Http\Controllers\Api\GradeDescriptionController;
 use App\Http\Controllers\Api\MeController;
 use App\Http\Controllers\Api\MessageController;
 use App\Http\Controllers\Api\NotificationController;
@@ -55,6 +56,7 @@ Route::get('/health', function () {
 Route::prefix('auth')->group(function () {
     Route::post('/login', [AuthController::class, 'login'])->middleware('throttle:api-login');
     Route::post('/forgot-password', [AuthController::class, 'forgotPassword'])->middleware('throttle:api-login');
+    Route::post('/reset-password', [AuthController::class, 'resetPassword'])->middleware('throttle:api-login');
 });
 
 Route::post('/pending-teachers', [PendingTeacherController::class, 'store']);
@@ -95,11 +97,17 @@ Route::middleware('auth:sanctum')->group(function () {
         ->only(['index']);
     Route::apiResource('announcements', AnnouncementController::class)
         ->only(['store', 'update', 'destroy'])
-        ->middleware('role:admin');
+        ->middleware('role:admin,teacher');
 
     Route::get('/assignments', [AssignmentController::class, 'index']);
     Route::post('/assignments', [AssignmentController::class, 'store'])
         ->middleware('role:teacher');
+    Route::put('/assignments/{assignment}', [AssignmentController::class, 'update'])
+        ->middleware('role:teacher')
+        ->whereNumber('assignment');
+    Route::delete('/assignments/{assignment}', [AssignmentController::class, 'destroy'])
+        ->middleware('role:teacher')
+        ->whereNumber('assignment');
 
     Route::get('/messages', [MessageController::class, 'index']);
     Route::post('/messages', [MessageController::class, 'store']);
@@ -115,6 +123,9 @@ Route::middleware('auth:sanctum')->group(function () {
         ->whereNumber('device');
 
     Route::get('/grades', [GradeController::class, 'index']);
+    Route::get('/grade-descriptions', [GradeDescriptionController::class, 'index']);
+    Route::put('/grade-descriptions', [GradeDescriptionController::class, 'bulkUpdate'])
+        ->middleware('role:teacher');
     Route::put('/grades/bulk', [GradeController::class, 'bulkUpdate'])
         ->middleware('role:admin,teacher');
     Route::put('/grades/{student}/{subject}', [GradeController::class, 'update'])
