@@ -9,6 +9,11 @@ if [ "$port" != "10000" ]; then
         /etc/apache2/sites-available/000-default.conf
 fi
 
+if [ "${1:-}" = "apache2-foreground" ]; then
+    php artisan migrate --force \
+        --path=database/migrations/2026_11_03_000000_create_password_reset_verification_codes.php
+fi
+
 if [ -n "${TRACKED_INITIAL_ADMIN_NAME:-}" ] \
     || [ -n "${TRACKED_INITIAL_ADMIN_EMAIL:-}" ] \
     || [ -n "${TRACKED_INITIAL_ADMIN_PASSWORD:-}" ]; then

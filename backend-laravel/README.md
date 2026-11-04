@@ -65,11 +65,10 @@ does not deliver email. For Gmail, use the sender account's address for
 `MAIL_PASSWORD` (not the account's normal password). The sender can differ from
 the TrackEd user's recipient address.
 
-After deploying this feature, apply the
-`2026_11_03_000000_create_password_reset_verification_codes` migration against
-the dedicated Laravel database. First confirm `DB_DATABASE` is the Laravel
-schema and not the legacy PHP database, then run `php artisan migrate --force`
-from the Laravel service.
+The Render web service entrypoint applies the
+`2026_11_03_000000_create_password_reset_verification_codes` migration on
+startup. Before deployment, confirm that the service's `DB_DATABASE` points
+to the dedicated Laravel schema, not the legacy PHP database.
 
 ## Local migration verification (2026-10-29)
 
@@ -129,10 +128,11 @@ Teachers can post announcements and manage their own assignment/project posts.
 Grade entry saves both scores and quarter descriptions through the API. These
 features require the migration
 `2026_10_31_000000_add_announcement_assignment_and_grade_descriptions`.
-Render startup does not run migrations automatically. Apply pending migrations
-only after confirming the service targets the separate `tracked_app_laravel`
-schema, never the legacy PHP database. This reset-code migration creates a new
-table and does not change existing account data.
+Render startup does not run general pending migrations automatically. Apply
+other migrations only after confirming the service targets the separate
+`tracked_app_laravel` schema, never the legacy PHP database. The web service
+automatically applies only the new reset-code table migration; it does not
+change existing account data.
 
 ## Push-notification integration status
 
