@@ -58,12 +58,14 @@ exposing connection details if MySQL is unavailable.
 ## Email-verified password reset
 
 `POST /api/auth/forgot-password` sends a six-digit code to the email address
-registered on the account. The code expires after 10 minutes and permits at
-most five verification attempts. Configure a real SMTP mailer; `MAIL_MAILER=log`
-does not deliver email. For Gmail, use the sender account's address for
-`MAIL_USERNAME` and `MAIL_FROM_ADDRESS`, and a Google App Password for
-`MAIL_PASSWORD` (not the account's normal password). The sender can differ from
-the TrackEd user's recipient address.
+registered on the account. The code expires 10 minutes after the SMTP server
+accepts the email and permits at most five verification attempts. Requesting a
+new code invalidates any earlier code. Configure a real SMTP mailer;
+`MAIL_MAILER=log` does not deliver email. SMTP operations time out after 15
+seconds by default (`MAIL_TIMEOUT`). For Gmail, use the sender account's
+address for `MAIL_USERNAME` and `MAIL_FROM_ADDRESS`, and a Google App Password
+for `MAIL_PASSWORD` (not the account's normal password). The sender can differ
+from the TrackEd user's recipient address.
 
 The Render web service entrypoint applies the
 `2026_11_03_000000_create_password_reset_verification_codes` migration on

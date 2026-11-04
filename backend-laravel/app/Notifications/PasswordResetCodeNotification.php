@@ -21,9 +21,11 @@ class PasswordResetCodeNotification extends Notification
     {
         return (new MailMessage)
             ->subject('TrackEd password reset code')
-            ->greeting('Password reset requested')
+            ->greeting('Hello,')
             ->line("Your TrackEd verification code is: {$this->code}")
-            ->line('This code expires in 10 minutes and can only be used once.')
-            ->line('If you did not request a password reset, you can ignore this email.');
+            ->line('This code is valid for 10 minutes after this email is sent and can only be used once.')
+            ->line('If you requested another code, use the newest email. Earlier codes are no longer valid.')
+            ->line('If you did not request a password reset, you can ignore this email.')
+            ->salutation('Regards, TrackEd Team');
     }
 }

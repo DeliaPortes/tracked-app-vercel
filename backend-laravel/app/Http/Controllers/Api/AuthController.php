@@ -96,6 +96,8 @@ class AuthController extends Controller
             ]
         );
 
+        $mailStartedAt = microtime(true);
+
         try {
             Notification::route('mail', $email)
                 ->notify(new PasswordResetCodeNotification($code));
@@ -103,12 +105,21 @@ class AuthController extends Controller
             DB::table('password_reset_verification_codes')->where('user_id', $user->id)->delete();
             Log::error('TrackEd password reset email delivery failed.', [
                 'exception' => $exception,
+                'duration_ms' => (int) ((microtime(true) - $mailStartedAt) * 1000),
             ]);
 
             return response()->json([
                 'error' => 'Could not send the verification code. Please try again later.',
             ], 503);
         }
+
+        DB::table('password_reset_verification_codes')->where('user_id', $user->id)->update([
+            'expires_at' => now()->addMinutes(10),
+            'updated_at' => now(),
+        ]);
+        Log::info('TrackEd password reset email accepted by mail transport.', [
+            'duration_ms' => (int) ((microtime(true) - $mailStartedAt) * 1000),
+        ]);
 
         return response()->json([
             'message' => 'If an account matches that email, a verification code will be sent.',

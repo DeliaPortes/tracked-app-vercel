@@ -4,7 +4,9 @@ namespace Tests\Feature;
 
 use App\Models\User;
 use App\Notifications\PasswordResetCodeNotification;
+use Illuminate\Contracts\Notifications\Dispatcher;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
@@ -138,6 +140,40 @@ class ApiAuthenticationTest extends TestCase
             ->assertExactJson([
                 'error' => 'Email verification is not configured. Please contact the school administrator.',
             ]);
+    }
+
+    public function test_password_reset_email_has_track_ed_team_signoff(): void
+    {
+        $mail = (new PasswordResetCodeNotification('123456'))->toMail(new \stdClass);
+
+        $this->assertSame('Regards, TrackEd Team', $mail->salutation);
+        $this->assertContains(
+            'This code is valid for 10 minutes after this email is sent and can only be used once.',
+            $mail->introLines
+        );
+    }
+
+    public function test_password_reset_code_expiration_starts_after_mail_is_accepted(): void
+    {
+        config(['mail.default' => 'smtp']);
+        $user = $this->makeUser();
+        $requestTime = Carbon::parse('2026-11-04 10:00:00');
+        $this->travelTo($requestTime);
+
+        $dispatcher = \Mockery::mock(Dispatcher::class);
+        $dispatcher->shouldReceive('send')
+            ->once()
+            ->andReturnUsing(fn () => Carbon::setTestNow(now()->addMinutes(3)));
+        $this->app->instance(Dispatcher::class, $dispatcher);
+
+        $this->postJson('/api/auth/forgot-password', ['email' => $user->email])
+            ->assertOk();
+
+        $challenge = DB::table('password_reset_verification_codes')->where('user_id', $user->id)->first();
+        $this->assertSame(
+            $requestTime->addMinutes(13)->timestamp,
+            Carbon::parse($challenge->expires_at)->timestamp
+        );
     }
 
     public function test_protected_profile_requires_a_valid_bearer_token(): void
