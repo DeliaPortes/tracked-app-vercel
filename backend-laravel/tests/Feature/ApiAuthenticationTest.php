@@ -3,9 +3,12 @@
 namespace Tests\Feature;
 
 use App\Models\User;
+use App\Notifications\PasswordResetCodeNotification;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Route;
 use Tests\TestCase;
 
@@ -62,6 +65,79 @@ class ApiAuthenticationTest extends TestCase
         $this->postJson('/api/auth/login', ['email' => 'not-an-email'])
             ->assertUnprocessable()
             ->assertJsonStructure(['error', 'errors' => ['email']]);
+    }
+
+    public function test_email_password_reset_sends_and_verifies_a_one_time_code(): void
+    {
+        Notification::fake();
+        config(['mail.default' => 'smtp']);
+        $user = $this->makeUser();
+        $user->createToken('existing-device');
+        $sentCode = null;
+
+        $this->postJson('/api/auth/forgot-password', ['email' => strtoupper($user->email)])
+            ->assertOk()
+            ->assertExactJson([
+                'message' => 'If an account matches that email, a verification code will be sent.',
+            ]);
+
+        Notification::assertSentOnDemand(
+            PasswordResetCodeNotification::class,
+            function (PasswordResetCodeNotification $notification, array $channels, object $notifiable) use (&$sentCode, $user): bool {
+                $sentCode = $notification->code;
+
+                return $channels === ['mail']
+                    && $notifiable->routes['mail'] === $user->email;
+            }
+        );
+        $challenge = DB::table('password_reset_verification_codes')->where('user_id', $user->id)->first();
+        $this->assertNotNull($sentCode);
+        $this->assertTrue(Hash::check($sentCode, $challenge->code_hash));
+
+        $resetToken = $this->postJson('/api/auth/verify-reset-code', [
+            'email' => $user->email,
+            'code' => $sentCode,
+        ])->assertOk()->json('reset_token');
+
+        $this->postJson('/api/auth/reset-password', [
+            'email' => $user->email,
+            'reset_token' => $resetToken,
+            'password' => 'new-secure-password',
+            'password_confirmation' => 'new-secure-password',
+        ])->assertOk();
+
+        $this->assertDatabaseCount('personal_access_tokens', 0);
+        $this->assertDatabaseCount('password_reset_verification_codes', 0);
+        $this->postJson('/api/auth/login', [
+            'email' => $user->email,
+            'password' => 'new-secure-password',
+        ])->assertOk();
+    }
+
+    public function test_email_password_reset_does_not_send_codes_to_unknown_addresses(): void
+    {
+        Notification::fake();
+        config(['mail.default' => 'smtp']);
+
+        $this->postJson('/api/auth/forgot-password', ['email' => 'missing@example.test'])
+            ->assertOk()
+            ->assertExactJson([
+                'message' => 'If an account matches that email, a verification code will be sent.',
+            ]);
+
+        Notification::assertNothingSent();
+        $this->assertDatabaseCount('password_reset_verification_codes', 0);
+    }
+
+    public function test_email_password_reset_requires_a_configured_mailer(): void
+    {
+        config(['mail.default' => 'log']);
+
+        $this->postJson('/api/auth/forgot-password', ['email' => 'admin@example.test'])
+            ->assertServiceUnavailable()
+            ->assertExactJson([
+                'error' => 'Email verification is not configured. Please contact the school administrator.',
+            ]);
     }
 
     public function test_protected_profile_requires_a_valid_bearer_token(): void

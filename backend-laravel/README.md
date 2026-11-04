@@ -55,6 +55,22 @@ until the Laravel endpoints are migrated and verified.
 The health endpoint runs a small database query and returns HTTP `503` without
 exposing connection details if MySQL is unavailable.
 
+## Email-verified password reset
+
+`POST /api/auth/forgot-password` sends a six-digit code to the email address
+registered on the account. The code expires after 10 minutes and permits at
+most five verification attempts. Configure a real SMTP mailer; `MAIL_MAILER=log`
+does not deliver email. For Gmail, use the sender account's address for
+`MAIL_USERNAME` and `MAIL_FROM_ADDRESS`, and a Google App Password for
+`MAIL_PASSWORD` (not the account's normal password). The sender can differ from
+the TrackEd user's recipient address.
+
+After deploying this feature, apply the
+`2026_11_03_000000_create_password_reset_verification_codes` migration against
+the dedicated Laravel database. First confirm `DB_DATABASE` is the Laravel
+schema and not the legacy PHP database, then run `php artisan migrate --force`
+from the Laravel service.
+
 ## Local migration verification (2026-10-29)
 
 The configured local Laravel connection was verified as MySQL and confirmed to
@@ -66,9 +82,13 @@ the mobile app's connection to Laravel.
 
 ## API authentication and middleware
 
-- Public authentication endpoints are `POST /api/auth/login` and
-  `POST /api/auth/forgot-password`. Login is limited to five attempts per
-  minute for each email/IP pair.
+- Public authentication endpoints are `POST /api/auth/login`,
+  `POST /api/auth/forgot-password`, `POST /api/auth/verify-reset-code`, and
+  `POST /api/auth/reset-password`. Authentication endpoints are limited to
+  five attempts per minute for each email/IP pair.
+- The password reset flow emails a one-time code, verifies it, then accepts
+  the returned reset token with the new password. SMTP delivery is direct and
+  does not require the queue worker.
 - Login returns a Sanctum bearer token. Send it on later requests as
   `Authorization: Bearer <token>`. Tokens expire after seven days by default;
   adjust `SANCTUM_TOKEN_EXPIRATION` in the secret environment if needed.
@@ -111,7 +131,8 @@ features require the migration
 `2026_10_31_000000_add_announcement_assignment_and_grade_descriptions`.
 Render startup does not run migrations automatically. Apply pending migrations
 only after confirming the service targets the separate `tracked_app_laravel`
-schema, never the legacy PHP database.
+schema, never the legacy PHP database. This reset-code migration creates a new
+table and does not change existing account data.
 
 ## Push-notification integration status
 
