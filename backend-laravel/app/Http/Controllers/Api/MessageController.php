@@ -70,10 +70,10 @@ class MessageController extends Controller
             $record['from_name'] = $record['current_from_name'];
             $record['read'] = (bool) $record['is_read'];
             $record['attachment_url'] = (bool) $record['has_attachment']
-                ? URL::temporarySignedRoute('messages.attachment', now()->addDays(7), ['message' => $record['id']])
+                ? URL::temporarySignedRoute('messages.attachment', now()->addDays(7), ['message' => $record['id']], absolute: false)
                 : null;
             $record['image_url'] = (bool) $record['has_image']
-                ? URL::temporarySignedRoute('messages.image', now()->addDays(7), ['message' => $record['id']])
+                ? URL::temporarySignedRoute('messages.image', now()->addDays(7), ['message' => $record['id']], absolute: false)
                 : null;
             unset($record['is_read']);
             unset($record['has_attachment'], $record['has_image'], $record['current_from_name']);
@@ -178,10 +178,10 @@ class MessageController extends Controller
         return response()->json([
             'id' => $id,
             'image_url' => $isImage
-                ? URL::temporarySignedRoute('messages.image', now()->addDays(7), ['message' => $id])
+                ? URL::temporarySignedRoute('messages.image', now()->addDays(7), ['message' => $id], absolute: false)
                 : null,
             'attachment_url' => $uploadedFile
-                ? URL::temporarySignedRoute('messages.attachment', now()->addDays(7), ['message' => $id])
+                ? URL::temporarySignedRoute('messages.attachment', now()->addDays(7), ['message' => $id], absolute: false)
                 : null,
             'attachment_name' => $attachment?->getClientOriginalName(),
             'message' => 'Message sent.',

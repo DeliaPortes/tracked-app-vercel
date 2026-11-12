@@ -13,6 +13,38 @@ window.setTrackEdApiBaseUrl = function(value) {
   window.TRACKED_API_BASE_URL = API_BASE;
 };
 
+window.__trackedActionButton = null;
+document.addEventListener("click", event => {
+  const button = event.target instanceof Element ? event.target.closest("button") : null;
+  if (!button || button.disabled) return;
+  window.__trackedActionButton = button;
+  setTimeout(() => {
+    if (window.__trackedActionButton === button) window.__trackedActionButton = null;
+  }, 0);
+}, true);
+
+function beginActionLoading(button, label) {
+  if (!button || !button.isConnected) return () => {};
+  if (!button.__trackedBusyCount) {
+    button.__trackedOriginalHtml = button.innerHTML;
+    button.__trackedOriginalDisabled = button.disabled;
+  }
+  button.__trackedBusyCount = (button.__trackedBusyCount || 0) + 1;
+  button.disabled = true;
+  button.setAttribute("aria-busy", "true");
+  button.innerHTML = `<span class="login-spinner" aria-hidden="true"></span><span>${label}</span>`;
+
+  return () => {
+    button.__trackedBusyCount = Math.max(0, button.__trackedBusyCount - 1);
+    if (button.__trackedBusyCount) return;
+    button.innerHTML = button.__trackedOriginalHtml;
+    button.disabled = button.__trackedOriginalDisabled;
+    button.removeAttribute("aria-busy");
+    delete button.__trackedOriginalHtml;
+    delete button.__trackedOriginalDisabled;
+  };
+}
+
 let _token = null;
 try {
   const savedToken = localStorage.getItem("sg_token");
@@ -29,6 +61,20 @@ try {
 // ── Core fetch wrapper ──────────────────────────────────────────────────────
 
 async function apiFetch(path, options = {}) {
+  const actionButton = window.__trackedActionButton;
+  window.__trackedActionButton = null;
+  const method = (options.method || "GET").toUpperCase();
+  const isMutation = ["POST", "PUT", "PATCH", "DELETE"].includes(method);
+  const label = method === "DELETE" ? "Deleting…" : method === "POST" && path.startsWith("/messages") ? "Sending…" : "Saving…";
+  const finishLoading = isMutation ? beginActionLoading(actionButton, label) : () => {};
+  try {
+    return await apiFetchRequest(path, options);
+  } finally {
+    finishLoading();
+  }
+}
+
+async function apiFetchRequest(path, options = {}) {
   const isFormData = options.body instanceof FormData;
   const headers = isFormData ? {} : { "Content-Type": "application/json" };
   if (_token) headers["Authorization"] = `Bearer ${_token}`;
@@ -94,6 +140,15 @@ async function checkApiAvailability() {
 }
 
 const api = {
+  resolveMediaUrl(value) {
+    if (!value) return null;
+    const url = new URL(value, API_BASE);
+    if (/\/api\/messages\/\d+\/(?:image|attachment)$/.test(url.pathname)) {
+      url.origin = new URL(API_BASE).origin;
+    }
+    return url.toString();
+  },
+
   // ── Token ─────────────────────────────────────────────────────────────────
   setToken(t, remember = false) {
     _token = t;
@@ -332,8 +387,8 @@ function _mapMessages(rows) {
     read:     m.read,
     studentId: m.studentId || m.student_id,
     thread:   m.thread || m.thread_id,
-    imageUrl: m.imageUrl || m.image_url || null,
-    attachmentUrl: m.attachmentUrl || m.attachment_url || null,
+    imageUrl: api.resolveMediaUrl(m.imageUrl || m.image_url || null),
+    attachmentUrl: api.resolveMediaUrl(m.attachmentUrl || m.attachment_url || null),
     attachmentName: m.attachmentName || m.attachment_name || null,
     attachmentMimeType: m.attachmentMimeType || m.attachment_mime_type || null,
   }));
@@ -666,8 +721,8 @@ function patchScriptWithAPI() {
       STATE.messages.unshift({
         id: res.id, fromRole: u.role, fromId: u.id, fromName: u.name,
         toRole, toId, toName: toRole === "admin" ? u.adminName : null,
-        subject: sub, body, imageUrl: res.image_url || null,
-        attachmentUrl: res.attachment_url || null,
+        subject: sub, body, imageUrl: api.resolveMediaUrl(res.image_url),
+        attachmentUrl: api.resolveMediaUrl(res.attachment_url),
         attachmentName: res.attachment_name || attachment?.name || null,
         date: new Date().toISOString().split("T")[0],
         time: new Date().toLocaleTimeString("en-PH",{hour:"2-digit",minute:"2-digit"}),

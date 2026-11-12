@@ -425,7 +425,14 @@ function showConfirm(title, msg, onYes){
     </div>
   </div>`;
   document.body.appendChild(ov);
-  ov.querySelector('#confirm-yes').onclick = ()=>{ ov.remove(); onYes(); };
+  ov.querySelector('#confirm-yes').onclick = async function(){
+    this.disabled = true;
+    try {
+      await onYes();
+    } finally {
+      ov.remove();
+    }
+  };
 }
 
 let _modalStack = [];
@@ -2775,8 +2782,8 @@ function pgMessages(el){
               thread: thread.lastMsg.thread || thread.lastMsg.id,
             }, attachment);
             newMsg.id = result.id;
-            newMsg.imageUrl = result.image_url || null;
-            newMsg.attachmentUrl = result.attachment_url || null;
+            newMsg.imageUrl = api.resolveMediaUrl(result.image_url);
+            newMsg.attachmentUrl = api.resolveMediaUrl(result.attachment_url);
             newMsg.attachmentName = result.attachment_name || attachment?.name || null;
           }
           STATE.messages.unshift(newMsg);
@@ -3004,8 +3011,8 @@ async function sendCompose(){
     try{
       const result=await api.sendMessage({toRole,toId,subject:sub,body,studentId:sid},attachment);
       newMsg.id=result.id||newMsg.id;
-      newMsg.imageUrl=result.image_url||null;
-      newMsg.attachmentUrl=result.attachment_url||null;
+      newMsg.imageUrl=api.resolveMediaUrl(result.image_url);
+      newMsg.attachmentUrl=api.resolveMediaUrl(result.attachment_url);
       newMsg.attachmentName=result.attachment_name||attachment?.name||null;
       delivery=result.delivery||'in_app';
     }catch(error){

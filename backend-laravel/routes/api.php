@@ -63,11 +63,11 @@ Route::prefix('auth')->group(function () {
 
 Route::post('/pending-teachers', [PendingTeacherController::class, 'store']);
 Route::get('/messages/{message}/image', [MessageController::class, 'showImage'])
-    ->middleware('signed')
+    ->middleware('signed:relative')
     ->name('messages.image')
     ->whereNumber('message');
 Route::get('/messages/{message}/attachment', [MessageController::class, 'showAttachment'])
-    ->middleware('signed')
+    ->middleware('signed:relative')
     ->name('messages.attachment')
     ->whereNumber('message');
 
