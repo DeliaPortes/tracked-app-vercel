@@ -44,18 +44,24 @@ class GradeService
                 );
 
                 foreach ($subjects as $subject => $scores) {
-                    $scoreData = array_combine(['q1', 'q2', 'q3', 'q4'], array_values($scores));
+                    $scoreData = array_combine(
+                        array_slice(['q1', 'q2', 'q3', 'q4'], 0, count($scores)),
+                        array_values($scores)
+                    );
                     $existing = DB::table('grades')
                         ->where('student_id', $studentId)
                         ->where('subject', $subject)
                         ->first();
+
+                    $scoresToNotify = $scoreData;
+                    $scoreData['q4'] = $scoreData['q4'] ?? (int) ($existing?->q4 ?? 0);
 
                     DB::table('grades')->updateOrInsert(
                         ['student_id' => $studentId, 'subject' => $subject],
                         $scoreData
                     );
 
-                    foreach ($scoreData as $quarter => $score) {
+                    foreach ($scoresToNotify as $quarter => $score) {
                         if ((int) $score >= 75 || (int) $score <= 0) {
                             continue;
                         }

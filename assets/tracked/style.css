@@ -324,6 +324,9 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
 .grade-cell{width:62px;padding:5px 7px;border:1.5px solid var(--border);border-radius:6px;text-align:center;font-size:13px;font-weight:600;outline:none}
 .grade-cell:focus{border-color:var(--green)}
 .grade-cell.changed{border-color:var(--amber);background:var(--amber-l)}
+.final-observation{width:100%;min-width:220px;min-height:72px;padding:8px 10px;border:1px solid var(--border);border-radius:8px;font:inherit;resize:vertical}
+.final-observation:focus{outline:2px solid rgba(42,118,201,.18);border-color:var(--green)}
+.final-observation-text{white-space:pre-wrap;overflow-wrap:anywhere}
 
 /* ═══ AVATAR ═══ */
 .av{border-radius:50%;display:flex;align-items:center;justify-content:center;font-weight:700;flex-shrink:0}

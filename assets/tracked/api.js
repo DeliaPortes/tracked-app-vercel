@@ -145,6 +145,13 @@ const api = {
   getGrades()                  { return apiFetch("/grades"); },
   updateGrade(sid,sub,scores)  { return apiFetch(`/grades/${sid}/${sub}`, { method:"PUT", body:{q1:scores[0],q2:scores[1],q3:scores[2],q4:scores[3]} }); },
   bulkUpdateGrades(data)       { return apiFetch("/grades/bulk", { method:"PUT", body: data }); },
+  getGradeDescriptions() { return apiFetch("/grade-descriptions"); },
+  saveGradeDescriptions(quarter, descriptions, remarks = {}) {
+    return apiFetch("/grade-descriptions", {
+      method:"PUT",
+      body:{quarter, descriptions, remarks},
+    });
+  },
 
   // ── Attendance ────────────────────────────────────────────────────────────
   getAttendance()          { return apiFetch("/attendance"); },
@@ -189,13 +196,14 @@ const api = {
 
 async function syncStateFromAPI() {
   try {
-    const [students, teachers, parents, classes, grades, attendance, messages, announcements, assignments, notifications, pendingTeachers] =
+    const [students, teachers, parents, classes, grades, gradeDescriptions, attendance, messages, announcements, assignments, notifications, pendingTeachers] =
       await Promise.all([
         api.getStudents().catch(() => null),
         api.getTeachers().catch(() => null),
         api.getParents().catch(() => null),
         api.getClasses().catch(() => null),
         api.getGrades().catch(() => null),
+        api.getGradeDescriptions().catch(() => null),
         api.getAttendance().catch(() => null),
         api.getMessages().catch(() => null),
         api.getAnnouncements().catch(() => null),
@@ -210,6 +218,7 @@ async function syncStateFromAPI() {
     if (parents)       STATE.parents       = _mapParents(parents);
     if (classes)       STATE.classes       = _mapClasses(classes);
     if (grades)        STATE.grades        = _presentationGrades(grades);
+    if (gradeDescriptions) STATE.gradeDescriptions = _mapGradeDescriptions(gradeDescriptions);
     if (attendance) {
       STATE.attendance = Object.fromEntries(Object.entries(attendance).map(([studentId, record]) => {
         const { days, ...totals } = record;
@@ -230,6 +239,17 @@ async function syncStateFromAPI() {
   } catch (err) {
     console.warn("[TrackEd] API sync failed — using local STATE data:", err);
   }
+}
+
+function _mapGradeDescriptions(rows) {
+  return rows.reduce((result, row) => {
+    result[row.student_id] ||= {};
+    result[row.student_id][row.quarter] = {
+      remark: row.remark || '',
+      description: row.description || '',
+    };
+    return result;
+  }, {});
 }
 
 // ── Field mappers (DB snake_case → frontend camelCase) ─────────────────────

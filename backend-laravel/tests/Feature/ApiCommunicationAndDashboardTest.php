@@ -466,6 +466,37 @@ class ApiCommunicationAndDashboardTest extends TestCase
             ->assertJsonCount(0);
     }
 
+    public function test_grade_one_final_remark_and_teacher_observation_are_saved_together(): void
+    {
+        $this->seedSchool();
+        $this->seedStudent('S001', 'T001', 'P001', 'Grade 1', 'Sampaguita');
+        $teacher = $this->makeUser('teacher', 'T001', 'teacher@example.test');
+        $headers = $this->auth($teacher);
+
+        $this->putJson('/api/grade-descriptions', [
+            'quarter' => 'Final',
+            'descriptions' => ['S001' => 'Shows steady progress.'],
+            'remarks' => ['S001' => 'B'],
+        ], $headers)
+            ->assertOk()
+            ->assertExactJson(['message' => 'Grade descriptions saved.']);
+        Auth::forgetGuards();
+
+        $this->getJson('/api/grade-descriptions', $headers)
+            ->assertOk()
+            ->assertJsonCount(1)
+            ->assertJsonPath('0.quarter', 'Final')
+            ->assertJsonPath('0.remark', 'B')
+            ->assertJsonPath('0.description', 'Shows steady progress.');
+        Auth::forgetGuards();
+
+        $this->putJson('/api/grade-descriptions', [
+            'quarter' => 'Final',
+            'descriptions' => ['S001' => 'Shows steady progress.'],
+            'remarks' => ['S001' => 'F'],
+        ], $headers)->assertUnprocessable();
+    }
+
     public function test_notifications_filter_by_role_and_mark_role_visible_records_read(): void
     {
         DB::table('notifications')->insert([

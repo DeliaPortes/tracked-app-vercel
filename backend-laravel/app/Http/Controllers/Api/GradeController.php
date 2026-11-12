@@ -47,7 +47,7 @@ class GradeController extends Controller
         abort_unless(in_array($request->user()->role, ['teacher', 'admin'], true), 403, 'Not allowed.');
         $data = $request->validate([
             '*' => ['required', 'array'],
-            '*.*' => ['required', 'array', 'size:4'],
+            '*.*' => ['required', 'array', 'min:3', 'max:4'],
             '*.*.*' => ['required', 'integer', 'between:0,100'],
         ]);
 

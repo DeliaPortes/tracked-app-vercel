@@ -229,6 +229,34 @@ class ApiAcademicRecordsTest extends TestCase
             ->assertUnprocessable();
     }
 
+    public function test_bulk_grade_update_without_q4_preserves_existing_q4_score(): void
+    {
+        $this->seedClassroom();
+        $this->makeStudent('S001', 'T001', 'P001', 'Child One');
+        DB::table('grades')->insert([
+            'student_id' => 'S001',
+            'subject' => 'math',
+            'q1' => 80,
+            'q2' => 81,
+            'q3' => 82,
+            'q4' => 83,
+        ]);
+        $teacher = $this->makeUser('teacher', 'T001', 'teacher@example.test');
+
+        $this->putJson('/api/grades/bulk', [
+            'S001' => ['math' => [90, 91, 92]],
+        ], $this->auth($teacher))->assertOk();
+
+        $this->assertDatabaseHas('grades', [
+            'student_id' => 'S001',
+            'subject' => 'math',
+            'q1' => 90,
+            'q2' => 91,
+            'q3' => 92,
+            'q4' => 83,
+        ]);
+    }
+
     public function test_attendance_is_scoped_and_replacements_keep_correct_totals(): void
     {
         $this->seedClassroom();
