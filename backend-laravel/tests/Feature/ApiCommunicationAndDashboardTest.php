@@ -222,7 +222,7 @@ class ApiCommunicationAndDashboardTest extends TestCase
             ->assertJsonPath('0.from_name', 'Current School Admin');
     }
 
-    public function test_announcements_are_audience_scoped_and_teacher_managed_by_author(): void
+    public function test_announcements_are_audience_scoped_and_only_authors_can_manage_them(): void
     {
         $this->seedSchool();
         DB::table('announcements')->insert([
@@ -278,7 +278,7 @@ class ApiCommunicationAndDashboardTest extends TestCase
         $headers = $this->auth($admin);
         $this->putJson('/api/announcements/'.$teacherAnnouncementId, [
             'title' => 'Changed by admin',
-        ], $headers)->assertOk();
+        ], $headers)->assertForbidden();
         Auth::forgetGuards();
 
         $created = $this->postJson('/api/announcements', [
@@ -301,6 +301,11 @@ class ApiCommunicationAndDashboardTest extends TestCase
             ->assertOk()
             ->assertExactJson(['message' => 'Announcement deleted.']);
 
+        Auth::forgetGuards();
+        $this->putJson('/api/announcements/'.$teacherAnnouncementId, [
+            'title' => 'Changed by another author',
+        ], $headers)->assertForbidden();
+        Auth::forgetGuards();
         $this->deleteJson('/api/announcements/'.$teacherAnnouncementId, [], $teacherHeaders)
             ->assertOk()
             ->assertExactJson(['message' => 'Announcement deleted.']);
@@ -466,7 +471,7 @@ class ApiCommunicationAndDashboardTest extends TestCase
             ->assertJsonCount(0);
     }
 
-    public function test_grade_one_final_remark_and_teacher_observation_are_saved_together(): void
+    public function test_grade_one_final_grade_is_not_editable_and_observation_is_saved(): void
     {
         $this->seedSchool();
         $this->seedStudent('S001', 'T001', 'P001', 'Grade 1', 'Sampaguita');
@@ -476,7 +481,6 @@ class ApiCommunicationAndDashboardTest extends TestCase
         $this->putJson('/api/grade-descriptions', [
             'quarter' => 'Final',
             'descriptions' => ['S001' => 'Shows steady progress.'],
-            'remarks' => ['S001' => 'B'],
         ], $headers)
             ->assertOk()
             ->assertExactJson(['message' => 'Grade descriptions saved.']);
@@ -486,7 +490,7 @@ class ApiCommunicationAndDashboardTest extends TestCase
             ->assertOk()
             ->assertJsonCount(1)
             ->assertJsonPath('0.quarter', 'Final')
-            ->assertJsonPath('0.remark', 'B')
+            ->assertJsonPath('0.remark', null)
             ->assertJsonPath('0.description', 'Shows steady progress.');
         Auth::forgetGuards();
 

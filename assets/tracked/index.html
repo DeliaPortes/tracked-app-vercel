@@ -8,7 +8,7 @@
 <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" rel="stylesheet">
 <link rel="stylesheet" href="style.css">
 </head>
-<body>
+<body class="session-restoring">
 
 <div id="offline-gate" class="offline-gate" role="status" aria-live="polite">
   <div class="offline-gate-box">
@@ -16,6 +16,11 @@
     <p>Connect to the internet to use TrackEd.</p>
     <button type="button" class="btn btn-primary" onclick="checkOnlineAccess()">Try Again</button>
   </div>
+</div>
+
+<div id="session-restore" class="session-restore" role="status" aria-live="polite">
+  <span class="login-spinner" aria-hidden="true"></span>
+  <span>Restoring session…</span>
 </div>
 
 <!-- ═══════════════ LOGIN PAGE ═══════════════ -->

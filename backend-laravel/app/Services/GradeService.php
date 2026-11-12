@@ -42,6 +42,9 @@ class GradeService
                     403,
                     'Not allowed.'
                 );
+                $isDescriptiveGradeOne = DB::table('students')
+                    ->where('id', $studentId)
+                    ->value('grade') === 'Grade 1';
 
                 foreach ($subjects as $subject => $scores) {
                     $scoreData = array_combine(
@@ -62,7 +65,7 @@ class GradeService
                     );
 
                     foreach ($scoresToNotify as $quarter => $score) {
-                        if ((int) $score >= 75 || (int) $score <= 0) {
+                        if ($isDescriptiveGradeOne || (int) $score >= 75 || (int) $score <= 0) {
                             continue;
                         }
 

@@ -28,25 +28,20 @@ class GradeDescriptionController extends Controller
             'quarter' => ['required', Rule::in(['Q1', 'Q2', 'Q3', 'Final'])],
             'descriptions' => ['required', 'array', 'min:1'],
             'descriptions.*' => ['nullable', 'string', 'max:2000'],
-            'remarks' => ['sometimes', 'array'],
-            'remarks.*' => ['nullable', Rule::in(['A', 'B', 'C', 'D', 'E'])],
+            'remarks' => ['prohibited'],
         ]);
 
         DB::transaction(function () use ($data, $request, $students): void {
-            $studentIds = array_unique(array_merge(
-                array_keys($data['descriptions']),
-                array_keys($data['remarks'] ?? [])
-            ));
+            $studentIds = array_unique(array_keys($data['descriptions']));
 
             foreach ($studentIds as $studentId) {
                 $description = $data['descriptions'][$studentId] ?? '';
-                $remark = $data['remarks'][$studentId] ?? null;
                 $description ??= '';
-                if ($data['quarter'] === 'Final' && array_key_exists($studentId, $data['remarks'] ?? [])) {
+                if ($data['quarter'] === 'Final') {
                     abort_unless(
                         DB::table('students')->where('id', $studentId)->where('grade', 'Grade 1')->exists(),
                         422,
-                        'Final letter grades are only available for Grade 1.'
+                        'Final observations are only available for Grade 1.'
                     );
                 }
                 abort_unless(
@@ -60,9 +55,7 @@ class GradeDescriptionController extends Controller
                     ->where('quarter', $data['quarter']);
 
                 $existing = $query->first(['remark', 'description']);
-                $remark = array_key_exists($studentId, $data['remarks'] ?? [])
-                    ? $remark
-                    : $existing?->remark;
+                $remark = $data['quarter'] === 'Final' ? null : $existing?->remark;
                 $description = array_key_exists($studentId, $data['descriptions'])
                     ? trim($description)
                     : ($existing?->description ?? '');

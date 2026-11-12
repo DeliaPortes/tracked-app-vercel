@@ -379,6 +379,39 @@ const gradeDisplay = (student, score) => {
   return grade1Scale.reduce((closest, level) => Math.abs(level.value - value) < Math.abs(closest.value - value) ? level : closest).letter;
 };
 const grade1Descriptor = score => grade1Scale.find(level=>level.letter===score);
+const grade1FinalLetter = student => {
+  const grades = STATE.grades?.[student.id] || {};
+  const subjects = STATE.subjectSets?.[student.grade] || STATE.subjects;
+  const score = averageScores(subjects.map(subject => safeAverage(grades[subject])));
+  return score === null ? '—' : gradeDisplay(student, score);
+};
+const getAssignedClasses = () => {
+  const classes = new Map();
+  (STATE.classes || []).forEach(classroom => {
+    if (!classroom.grade || !classroom.section) return;
+    const key = `${classroom.grade.trim().toLowerCase()}|${classroom.section.trim().toLowerCase()}`;
+    classes.set(key, { ...classroom, teacherId: classroom.teacherId || null });
+  });
+  (STATE.teachers || []).forEach(teacher => {
+    if (!teacher.grade || !teacher.section) return;
+    const key = `${teacher.grade.trim().toLowerCase()}|${teacher.section.trim().toLowerCase()}`;
+    const classroom = classes.get(key);
+    if (classroom) {
+      if (!classroom.teacherId) classroom.teacherId = teacher.id;
+      return;
+    }
+    classes.set(key, {
+      id: `teacher-assignment-${teacher.id}`,
+      grade: teacher.grade,
+      section: teacher.section,
+      teacherId: teacher.id,
+      year: '',
+    });
+  });
+  return [...classes.values()].sort((a, b) =>
+    a.grade.localeCompare(b.grade, undefined, { numeric: true }) || a.section.localeCompare(b.section)
+  );
+};
 const escapeGradeText = value => String(value ?? '').replace(/[&<>"']/g, character => ({
   '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;',
 }[character]));
@@ -829,12 +862,19 @@ async function saveAssignment(event){
    ════════════════════════════════════════ */
 function pgTeacherDash(el){
   const u = STATE.currentUser;
+  const isGrade1 = u.grade === 'Grade 1';
   const myStudents = STATE.students.filter(s=>s.section===u.section&&s.grade===u.grade&&s.status==='active');
   const unread = STATE.messages.filter(m=>!m.read&&m.toRole==='teacher'&&m.toId===u.id).length;
   let allScores=[];
   myStudents.forEach(s=>{const g=STATE.grades[s.id];if(g) STATE.subjects.forEach(sub=>{const score=safeAverage(g[sub]);if(score !== null) allScores.push(score);});});
   const clsAvg = averageScores(allScores) ?? 0;
-  const lowCount = myStudents.filter(s=>{const g=STATE.grades[s.id];return g&&STATE.subjects.some(sub=>{const score=safeAverage(g[sub]);return score !== null&&score<75;});}).length;
+  const lowCount = myStudents.filter(s=>{
+    const grades=STATE.grades[s.id];
+    return grades&&(STATE.subjectSets[s.grade]||STATE.subjects).some(sub=>{
+      const score=safeAverage(grades[sub]);
+      return score!==null&&(isGrade1?['D','E'].includes(gradeDisplay(s,score)):score<75);
+    });
+  }).length;
   const totPres = myStudents.reduce((a,s)=>{const at=STATE.attendance[s.id];return a+(at?at.present+(at.half_day||0)*0.5:0);},0);
   const totAll  = myStudents.reduce((a,s)=>{const at=STATE.attendance[s.id];return a+(at?at.total:0);},0);
   const attR = totAll?Math.round(totPres/totAll*100):0;
@@ -851,7 +891,7 @@ function pgTeacherDash(el){
       <div class="hero-sub">${today} &nbsp;·&nbsp; ${u.grade} – ${u.section}</div>
       <div class="hero-kpis">
         <div><div class="hero-kpi-val">${myStudents.length}</div><div class="hero-kpi-lbl">Students</div></div>
-        <div><div class="hero-kpi-val">${u.grade==='Grade 1'?gradeDisplay({grade:u.grade},clsAvg):clsAvg}</div><div class="hero-kpi-lbl">Class Average</div></div>
+        <div><div class="hero-kpi-val">${isGrade1?gradeDisplay({grade:u.grade},clsAvg):clsAvg}</div><div class="hero-kpi-lbl">Class Average</div></div>
         <div><div class="hero-kpi-val">${attR}%</div><div class="hero-kpi-lbl">Attendance Rate</div></div>
         <div><div class="hero-kpi-val">${unread}</div><div class="hero-kpi-lbl">Unread Messages</div></div>
       </div>
@@ -861,7 +901,7 @@ function pgTeacherDash(el){
   <div class="stats-grid">
     <div class="stat-card"><div class="stat-lbl">My Students</div><div class="stat-val green">${myStudents.length}</div><div class="stat-foot">${u.grade} – ${u.section}</div><div class="stat-bar"><div class="stat-bar-f" style="width:100%;background:var(--green)"></div></div></div>
     <div class="stat-card"><div class="stat-lbl">Class Average</div><div class="stat-val ${clsAvg>=85?'green':clsAvg>=75?'amber':'red'}">${u.grade==='Grade 1'?gradeDisplay({grade:u.grade},clsAvg):clsAvg}</div><div class="stat-foot">${u.grade==='Grade 1'?gradeDisplay({grade:u.grade},clsAvg):glabel(clsAvg)}</div><div class="stat-bar"><div class="stat-bar-f" style="width:${clsAvg}%;background:${gcol(clsAvg)}"></div></div></div>
-    <div class="stat-card"><div class="stat-lbl">Need Attention</div><div class="stat-val ${lowCount>0?'red':'green'}">${lowCount}</div><div class="stat-foot">Students below 75</div><div class="stat-bar"><div class="stat-bar-f" style="width:${myStudents.length?lowCount/myStudents.length*100:0}%;background:var(--red)"></div></div></div>
+    <div class="stat-card"><div class="stat-lbl">${isGrade1?'Needs Support':'Need Attention'}</div><div class="stat-val ${lowCount>0?'red':'green'}">${lowCount}</div><div class="stat-foot">${isGrade1?'Developing or Emerging descriptors':'Students below 75'}</div><div class="stat-bar"><div class="stat-bar-f" style="width:${myStudents.length?lowCount/myStudents.length*100:0}%;background:var(--red)"></div></div></div>
     <div class="stat-card"><div class="stat-lbl">Unread Messages</div><div class="stat-val ${unread>0?'amber':'green'}">${unread}</div><div class="stat-foot">Parent messages</div><div class="stat-bar"><div class="stat-bar-f" style="width:${Math.min(unread*15,100)}%;background:var(--amber)"></div></div></div>
   </div>
 
@@ -1027,17 +1067,18 @@ function pgParentDash(el){
         <div class="card-title">Quarterly Grades – Mathematics</div>
         <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:8px">
           ${STATE.quarters.map((q,i)=>{
-            const finalRecord=STATE.gradeDescriptions[child?.id]?.Final||{};
             const isGrade1Final=i===3&&child?.grade==='Grade 1';
             const sc = i < 3 && g.math ? Number(g.math[i]) : i===3&&!isGrade1Final ? safeAverage(g.math) : null;
-            const hasScore = isGrade1Final ? Boolean(finalRecord.remark) : Number.isFinite(sc) && sc > 0;
-            const finalValue=grade1Scale.find(level=>level.letter===finalRecord.remark)?.value||0;
-            const displayGrade = isGrade1Final ? finalRecord.remark||'—' : hasScore ? gradeDisplay(child,sc) : '—';
+            const finalLetter = isGrade1Final ? grade1FinalLetter(child) : null;
+            const finalValue=grade1Scale.find(level=>level.letter===finalLetter)?.value||0;
+            const hasScore = isGrade1Final ? finalLetter!=='—' : Number.isFinite(sc) && sc > 0;
+            const displayGrade = isGrade1Final ? finalLetter : hasScore ? gradeDisplay(child,sc) : '—';
             const colorScore=isGrade1Final?finalValue:sc;
+            const finalObservation=STATE.gradeDescriptions[child?.id]?.Final?.description||'';
             return `<div style="padding:14px 8px;background:${!hasScore?'var(--bg)':colorScore>=90?'var(--green-l)':colorScore>=75?'var(--amber-l)':'var(--red-l)'};border-radius:10px;text-align:center">
               <div class="txs tmm fw7" style="text-transform:uppercase;letter-spacing:.5px;margin-bottom:5px">${q==='Final'&&child?.grade==='Grade 1'?'GRADE':q}</div>
               <div style="font-size:24px;font-weight:800;color:${hasScore?gcol(isGrade1Final?finalValue:sc):'var(--text3)'};letter-spacing:-1px">${displayGrade}</div>
-              <div class="txs" style="color:${hasScore?gcol(isGrade1Final?finalValue:sc):'var(--text3)'};margin-top:4px">${isGrade1Final?finalRecord.description||'Final observation':hasScore?(child?.grade==='Grade 1'?grade1Descriptor(gradeDisplay(child,sc))?.name:sc>=90?'Outstanding':sc>=75?'Satisfactory':'Below'):'Not available'}</div>
+              <div class="txs" style="color:${hasScore?gcol(isGrade1Final?finalValue:sc):'var(--text3)'};margin-top:4px">${isGrade1Final?finalObservation||grade1Descriptor(finalLetter)?.name||'Final grade':hasScore?(child?.grade==='Grade 1'?grade1Descriptor(gradeDisplay(child,sc))?.name:sc>=90?'Outstanding':sc>=75?'Satisfactory':'Below'):'Not available'}</div>
             </div>`;
           }).join('')}
         </div>
@@ -1117,7 +1158,7 @@ function pgAdminDash(el){
     <div class="stat-card">
       <div class="stat-lbl">Teachers</div>
       <div class="stat-val blue">${STATE.teachers.length}</div>
-      <div class="stat-foot">${STATE.classes.length} classes assigned</div>
+      <div class="stat-foot">${getAssignedClasses().length} classes assigned</div>
       <div class="stat-bar"><div class="stat-bar-f" style="width:100%;background:var(--blue)"></div></div>
     </div>
     <div class="stat-card">
@@ -1839,12 +1880,13 @@ function deleteTeacher(id,name){
    ════════════════════════════════════════ */
 function pgClasses(el){
   function render(){
+    const assignedClasses = getAssignedClasses();
     el.innerHTML=`
     <div class="page-head">
       <div><div class="page-title">Classes</div><div class="page-sub">Sections and teacher assignments</div></div>
     </div>
     <div class="g2">
-      ${STATE.classes.map(c=>{
+      ${assignedClasses.map(c=>{
         const t=STATE.teachers.find(x=>x.id===c.teacherId);
         const sts=STATE.students.filter(s=>s.grade===c.grade&&s.section===c.section&&s.status==='active');
         let sc=[];sts.forEach(s=>{const g=STATE.grades[s.id];if(g) (STATE.subjectSets[s.grade]||STATE.subjects).forEach(sub=>{const score=safeAverage(g[sub]);if(score!==null) sc.push(score);});});
@@ -1852,12 +1894,12 @@ function pgClasses(el){
         return `<div class="card">
           <div class="flex aic gap-14 mb-16">
             <div style="width:50px;height:50px;background:var(--blue-l);border-radius:12px;display:flex;align-items:center;justify-content:center">${svgIco.school.replace('fill="currentColor"','fill="var(--blue)"').replace('width="16" height="16"','width="24" height="24"')}</div>
-            <div class="f1"><div style="font-size:18px;font-weight:800;letter-spacing:-.4px">${c.grade} – ${c.section}</div><div class="ts tm">SY ${c.year}</div></div>
+            <div class="f1"><div style="font-size:18px;font-weight:800;letter-spacing:-.4px">${c.grade} – ${c.section}</div>${c.year?`<div class="ts tm">SY ${c.year}</div>`:''}</div>
           </div>
           <div class="g3 mb-14" style="text-align:center">
             <div style="padding:10px;background:var(--bg);border-radius:9px"><div style="font-size:20px;font-weight:800;color:var(--blue)">${sts.length}</div><div class="txs tm">Students</div></div>
             <div style="padding:10px;background:var(--bg);border-radius:9px"><div style="font-size:20px;font-weight:800;color:${ca?gradeColor({grade:c.grade},ca):'var(--text3)'}">${ca?gradeDisplay({grade:c.grade},ca):'–'}</div><div class="txs tm">Avg Grade</div></div>
-            <div style="padding:10px;background:var(--bg);border-radius:9px"><div style="font-size:16px;font-weight:800;color:var(--green)">${c.year}</div><div class="txs tm">School Year</div></div>
+            <div style="padding:10px;background:var(--bg);border-radius:9px"><div style="font-size:16px;font-weight:800;color:var(--green)">${c.year||'—'}</div><div class="txs tm">School Year</div></div>
           </div>
           <div class="divider"></div>
           <div class="flex aic gap-10">
@@ -1983,7 +2025,7 @@ function pgGrades(el){
         ? `<div class="page-actions">
             ${activeQ < 3 ? `<button class="btn btn-secondary" onclick="resetGrades()">Reset</button>` : ''}
             ${isGrade1Final
-              ? `<button class="btn btn-primary" onclick="saveFinalGrades()">💾 Save Final Grade</button>`
+              ? `<button class="btn btn-primary" onclick="saveFinalGrades()">💾 Save Observation</button>`
               : activeQ < 3 ? `<button class="btn btn-primary" onclick="saveGrades()">💾 Save Grades</button>` : ''}
            </div>`
         : ''}
@@ -2004,13 +2046,11 @@ function pgGrades(el){
         <tbody>
           ${visibleStudents.map(student=>{
             const finalRecord=STATE.gradeDescriptions[student.id]?.Final||{};
-            const remark=finalRecord.remark||'';
+            const finalGrade=grade1FinalLetter(student);
             const observation=finalRecord.description||'';
             return `<tr>
               <td><div class="fw6">${escapeGradeText(student.name)}</div><div class="txs tmm">${escapeGradeText(student.grade)} – ${escapeGradeText(student.section)}</div></td>
-              <td>${isTeacher
-                ? `<select class="grade-cell" data-final-remark="${student.id}" aria-label="Final grade for ${student.name}"><option value="">—</option>${grade1Scale.map(level=>`<option value="${level.letter}" ${remark===level.letter?'selected':''}>${level.letter}</option>`).join('')}</select>`
-                : `<span class="badge ${remark?'bg-blue':'bg-gray'}">${escapeGradeText(remark||'—')}</span>`}</td>
+              <td><span class="badge ${finalGrade!=='—'?'bg-blue':'bg-gray'}">${escapeGradeText(finalGrade)}</span></td>
               <td>${isTeacher
                 ? `<textarea class="final-observation" data-final-observation="${escapeGradeText(student.id)}" maxlength="2000" aria-label="Final observation for ${escapeGradeText(student.name)}" placeholder="Teacher observation">${escapeGradeText(observation)}</textarea>`
                 : `<span class="final-observation-text">${escapeGradeText(observation||'—')}</span>`}</td>
@@ -2092,7 +2132,7 @@ function pgGrades(el){
     STATE.grades[sid][sub][qi]=v;
     changed[key]=true;
     inp.classList.add('changed');
-    if (typeof checkAndSendFailingAlerts === 'function' && v>0 && v<75) {
+    if (STATE.currentUser.grade!=='Grade 1' && typeof checkAndSendFailingAlerts === 'function' && v>0 && v<75) {
       const qLabel = STATE.quarters[qi] || `Q${qi+1}`;
       const sent = checkAndSendFailingAlerts(sid, sub, qLabel, v, STATE.currentUser.name);
       if (sent) {
@@ -2146,14 +2186,12 @@ function pgGrades(el){
       return;
     }
     const descriptions={};
-    const remarks={};
     getStudents().forEach(student=>{
       descriptions[student.id]=el.querySelector(`[data-final-observation="${student.id}"]`)?.value.trim()||'';
-      remarks[student.id]=el.querySelector(`[data-final-remark="${student.id}"]`)?.value||'';
     });
     if(typeof api!=='undefined'&&api.getToken()){
       try{
-        await api.saveGradeDescriptions('Final',descriptions,remarks);
+        await api.saveGradeDescriptions('Final',descriptions);
       }catch(error){
         toast(error.message||'Final grades could not be saved.','error');
         return;
@@ -2161,14 +2199,14 @@ function pgGrades(el){
     }
     if(!STATE.gradeDescriptions) STATE.gradeDescriptions={};
     Object.keys(descriptions).forEach(studentId=>{
-      if(descriptions[studentId]||remarks[studentId]){
+      if(descriptions[studentId]){
         STATE.gradeDescriptions[studentId] ||= {};
-        STATE.gradeDescriptions[studentId].Final={description:descriptions[studentId],remark:remarks[studentId]};
+        STATE.gradeDescriptions[studentId].Final={description:descriptions[studentId]};
       }else if(STATE.gradeDescriptions[studentId]){
         delete STATE.gradeDescriptions[studentId].Final;
       }
     });
-    toast('Final grades and observations saved.');
+    toast('Observation saved. The final grade is calculated automatically.');
     render();
   };
 
@@ -3032,7 +3070,7 @@ async function sendCompose(){
 function pgAnnouncements(el){
   const isAdmin=STATE.currentUser.role==='admin';
   const isTeacher=STATE.currentUser.role==='teacher';
-  const canPost = isTeacher;
+  const canPost = isAdmin || isTeacher;
   const catIcons = {academic:'📚',event:'📅',holiday:'🎉',general:'📌'};
   window._annFilterCat = window._annFilterCat || 'all';
   function render(){
@@ -3058,7 +3096,7 @@ function pgAnnouncements(el){
               <span class="badge bg-gray">${catIcons[a.category||'general']||'📌'} ${(a.category||'general').charAt(0).toUpperCase()+(a.category||'general').slice(1)}</span>
               <span class="badge ${a.audience==='all'?'bg-blue':'bg-amber'}">${a.audience==='all'?'Everyone':'Teachers Only'}</span>
             </div>
-            ${canPost?`<div class="flex gap-8" style="flex-wrap:wrap"><button class="btn btn-secondary btn-xs" onclick="event.stopPropagation();openEditAnnouncementModal(${a.id})">Edit</button><button class="btn btn-danger btn-xs" onclick="event.stopPropagation();deleteAnnouncement(${a.id},'${a.title.replace(/'/g,"\\'")}')">Delete</button></div>`:''}
+            ${a.canManage===true?`<div class="flex gap-8" style="flex-wrap:wrap"><button class="btn btn-secondary btn-xs" onclick="event.stopPropagation();openEditAnnouncementModal(${a.id})">Edit</button><button class="btn btn-danger btn-xs" onclick="event.stopPropagation();deleteAnnouncement(${a.id},'${a.title.replace(/'/g,"\\'")}')">Delete</button></div>`:''}
           </div>
           <div style="font-size:17px;font-weight:800;letter-spacing:-.3px;margin-bottom:4px;overflow-wrap:break-word;word-break:break-word">${a.title}</div>
           <div class="txs tmm mb-10">By ${a.author} &nbsp;·&nbsp; ${a.date}</div>
@@ -3104,6 +3142,7 @@ function openAddAnnouncementModal(){
 }
 
 function saveAnnouncement(){
+  if(!['admin','teacher'].includes(STATE.currentUser.role)){ toast('Only admins and teachers can post announcements.','error'); return; }
   const ti=document.getElementById('an-ti')?.value.trim();
   const bo=document.getElementById('an-bo')?.value.trim();
   const au=document.getElementById('an-au')?.value;
@@ -3115,13 +3154,14 @@ function saveAnnouncement(){
     id:STATE.nextAnnId++,title:ti,body:bo,
     date:new Date().toISOString().split('T')[0],
     audience:au,priority:pr,category:cat,pinned:pin,
-    author:STATE.currentUser.name,authorRole:STATE.currentUser.role
+    author:STATE.currentUser.name,authorRole:STATE.currentUser.role,canManage:true
   });
   closeModal(); toast('Announcement posted!'); window._annFilterCat='all'; nav('announcements');
 }
 
 function openEditAnnouncementModal(id){
   const a=STATE.announcements.find(x=>x.id===id); if(!a) return;
+  if(a.canManage!==true){ toast('You can only edit announcements you posted.','error'); return; }
   openModal(`
   <div class="modal-header"><div class="modal-title">Edit Announcement</div><button class="modal-close" onclick="closeModal()">✕</button></div>
   <div class="modal-body">
@@ -3141,6 +3181,7 @@ function openEditAnnouncementModal(id){
 
 function updateAnnouncement(id){
   const a=STATE.announcements.find(x=>x.id===id); if(!a) return;
+  if(a.canManage!==true){ toast('You can only edit announcements you posted.','error'); return; }
   a.title=document.getElementById('ean-ti')?.value.trim()||a.title;
   a.body=document.getElementById('ean-bo')?.value.trim()||a.body;
   a.audience=document.getElementById('ean-au')?.value||a.audience;
@@ -3151,6 +3192,8 @@ function updateAnnouncement(id){
 }
 
 function deleteAnnouncement(id,title){
+  const announcement=STATE.announcements.find(a=>a.id===id);
+  if(announcement?.canManage!==true){ toast('You can only delete announcements you posted.','error'); return; }
   showConfirm('Delete Announcement',`Remove "<strong>${title}</strong>"?`,()=>{
     const idx=STATE.announcements.findIndex(a=>a.id===id);
     if(idx>=0){ STATE.announcements.splice(idx,1); toast('Announcement deleted.'); if(typeof window._annRerender==='function')window._annRerender(); else nav('announcements'); }
@@ -3311,14 +3354,21 @@ function pgProfile(el){
   const teacherStudents = u.role==='teacher' ? STATE.students.filter(s=>s.section===u.section && s.grade===u.grade && s.status==='active') : [];
   const classGrades = teacherStudents.flatMap(s=>{ const g = STATE.grades[s.id]; return g ? subjects.map(sub=>safeAverage(g[sub])).filter(score=>score!==null) : []; });
   const classAvg = averageScores(classGrades) ?? 0;
-  const lowPerformers = teacherStudents.filter(s=>{ const g = STATE.grades[s.id]; return g && subjects.some(sub=>{const score=safeAverage(g[sub]);return score!==null&&score<75;}); }).length;
+  const isGrade1Teacher = u.grade === 'Grade 1';
+  const lowPerformers = teacherStudents.filter(s=>{
+    const g=STATE.grades[s.id];
+    return g&&(STATE.subjectSets[s.grade]||subjects).some(sub=>{
+      const score=safeAverage(g[sub]);
+      return score!==null&&(isGrade1Teacher?['D','E'].includes(gradeDisplay(s,score)):score<75);
+    });
+  }).length;
   const teacherAttendance = teacherStudents.length ? Math.round(teacherStudents.reduce((sum,s)=>{ const at = STATE.attendance[s.id]; return sum + (at?.total ? at.present/at.total : 0); },0)/teacherStudents.length * 100) : 0;
   const childGrades = child ? STATE.grades[child.id] : null;
   const childAvg = childGrades && child ? overallAvg(childGrades,STATE.subjectSets[child.grade]||subjects) : 0;
   const childAttendance = child ? (()=>{ const at=STATE.attendance[child.id]; return at?.total ? Math.round(at.present/at.total*100) : 0; })() : 0;
   const schoolStudents = u.role==='admin' ? STATE.students.filter(s=>s.status==='active').length : 0;
   const schoolTeachers = u.role==='admin' ? STATE.teachers.length : 0;
-  const schoolClasses = u.role==='admin' ? STATE.classes.length : 0;
+  const schoolClasses = u.role==='admin' ? getAssignedClasses().length : 0;
   const unreadMessages = STATE.messages.filter(m=>!m.read).length;
   const featureContent = u.role==='teacher' ? `
       <div class="profile-feature-head">
@@ -3329,7 +3379,7 @@ function pgProfile(el){
         <div class="profile-meta-item"><div class="profile-meta-label">Students</div><div class="profile-meta-value">${teacherStudents.length}</div></div>
         <div class="profile-meta-item"><div class="profile-meta-label">Class Average</div><div class="profile-meta-value">${classAvg}%</div></div>
         <div class="profile-meta-item"><div class="profile-meta-label">Attendance</div><div class="profile-meta-value">${teacherAttendance}%</div></div>
-        <div class="profile-meta-item"><div class="profile-meta-label">Below Target</div><div class="profile-meta-value">${lowPerformers}</div></div>
+        <div class="profile-meta-item"><div class="profile-meta-label">${isGrade1Teacher?'Needs Support':'Below Target'}</div><div class="profile-meta-value">${lowPerformers}</div></div>
       </div>
       <div class="profile-actions"><button class="btn btn-secondary btn-sm" onclick="nav('grades')">Grade Entry</button><button class="btn btn-primary btn-sm" onclick="nav('attendance')">Attendance</button><button class="btn btn-secondary btn-sm" onclick="nav('ranking')">🏆 Ranking</button></div>
     ` : u.role==='parent' ? `
@@ -3685,7 +3735,7 @@ function pgRanking(el){
   el.innerHTML = `
   <div class="page-head"><div><div class="page-title">School Ranking 🏆</div><div class="page-sub">Click on a class to view its full rankings</div></div></div>
   <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:16px">
-    ${STATE.classes.map(c=>{
+    ${getAssignedClasses().map(c=>{
       const t=STATE.teachers.find(x=>x.id===c.teacherId);
       const clsStudents = allActive.filter(s=>s.grade===c.grade&&s.section===c.section);
       const avgs = clsStudents.map(s=>studentAvg(s.id)).filter(v=>v>0);
@@ -3781,8 +3831,9 @@ function pgReportCard(el){
       </table>
       ${s.grade==='Grade 1'?(()=>{
         const finalRecord=STATE.gradeDescriptions[s.id]?.Final||{};
-        const finalLevel=grade1Scale.find(level=>level.letter===finalRecord.remark);
-        return `<div class="rc-section-title" style="margin-top:16px">FINAL GRADE AND TEACHER OBSERVATION</div><div class="rc-info-grid"><div class="rc-info-row"><span class="rc-label">GRADE:</span><span class="rc-value fw7">${finalRecord.remark||'—'}${finalLevel?` – ${finalLevel.name}`:''}</span></div><div class="rc-info-row"><span class="rc-label">Observation:</span><span class="rc-value">${finalRecord.description||'—'}</span></div></div>`;
+        const finalGrade=grade1FinalLetter(s);
+        const finalLevel=grade1Descriptor(finalGrade);
+        return `<div class="rc-section-title" style="margin-top:16px">FINAL GRADE AND TEACHER OBSERVATION</div><div class="rc-info-grid"><div class="rc-info-row"><span class="rc-label">GRADE:</span><span class="rc-value fw7">${finalGrade}${finalLevel?` – ${finalLevel.name}`:''}</span></div><div class="rc-info-row"><span class="rc-label">Observation:</span><span class="rc-value">${finalRecord.description||'—'}</span></div></div>`;
       })():''}
       ${honors?`<div class="rc-honors-badge"><span style="font-size:20px">${honors.icon}</span> <strong>${honors.label}</strong> — General Average: ${ov===null?'—':gradeDisplay(s,ov)}</div>`:''}
       <div class="rc-section-title" style="margin-top:16px">ATTENDANCE SUMMARY</div>

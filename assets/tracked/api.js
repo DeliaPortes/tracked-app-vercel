@@ -5,12 +5,18 @@
  */
 
 let API_BASE = window.TRACKED_API_BASE_URL || "https://tracked-app-api.vercel.app/api";
+let resolveApiReady;
+window.__trackedApiReady = new Promise(resolve => {
+  resolveApiReady = resolve;
+});
+if (!window.TrackEdDownload) resolveApiReady();
 
 window.setTrackEdApiBaseUrl = function(value) {
   const parsed = new URL(value);
   if (parsed.protocol !== "https:") throw new Error("TrackEd API URL must use HTTPS.");
   API_BASE = value.replace(/\/+$/, "");
   window.TRACKED_API_BASE_URL = API_BASE;
+  resolveApiReady();
 };
 
 window.__trackedActionButton = null;
@@ -61,11 +67,18 @@ try {
 // ── Core fetch wrapper ──────────────────────────────────────────────────────
 
 async function apiFetch(path, options = {}) {
+  await window.__trackedApiReady;
   const actionButton = window.__trackedActionButton;
   window.__trackedActionButton = null;
   const method = (options.method || "GET").toUpperCase();
   const isMutation = ["POST", "PUT", "PATCH", "DELETE"].includes(method);
-  const label = method === "DELETE" ? "Deleting…" : method === "POST" && path.startsWith("/messages") ? "Sending…" : "Saving…";
+  const label = path === "/auth/login"
+    ? "Signing in…"
+    : method === "DELETE"
+      ? "Deleting…"
+      : method === "POST" && path.startsWith("/messages")
+        ? "Sending…"
+        : "Saving…";
   const finishLoading = isMutation ? beginActionLoading(actionButton, label) : () => {};
   try {
     return await apiFetchRequest(path, options);
@@ -231,10 +244,10 @@ const api = {
   updateGrade(sid,sub,scores)  { return apiFetch(`/grades/${sid}/${sub}`, { method:"PUT", body:{q1:scores[0],q2:scores[1],q3:scores[2],q4:scores[3]} }); },
   bulkUpdateGrades(data)       { return apiFetch("/grades/bulk", { method:"PUT", body: data }); },
   getGradeDescriptions() { return apiFetch("/grade-descriptions"); },
-  saveGradeDescriptions(quarter, descriptions, remarks = {}) {
+  saveGradeDescriptions(quarter, descriptions) {
     return apiFetch("/grade-descriptions", {
       method:"PUT",
-      body:{quarter, descriptions, remarks},
+      body:{quarter, descriptions},
     });
   },
 
@@ -399,6 +412,8 @@ function _mapAnnouncements(rows) {
     id: a.id, title: a.title, body: a.body, date: a.date,
     audience: a.audience, author: a.author,
     priority: a.priority, authorRole: a.author_role || a.authorRole,
+    category: a.category || 'general', pinned: Boolean(a.pinned),
+    canManage: a.can_manage === true || a.canManage === true,
   }));
 }
 
@@ -662,7 +677,14 @@ function patchScriptWithAPI() {
     const pr = document.getElementById("an-pr")?.value;
     if (!ti || !bo) { toast("Title and message are required.", "error"); return; }
     try {
-      const a = await api.addAnnouncement({ title:ti, body:bo, audience:au, priority:pr, author:STATE.currentUser.name });
+      const a = await api.addAnnouncement({
+        title:ti,
+        body:bo,
+        audience:au,
+        priority:pr,
+        category:document.getElementById("an-cat")?.value,
+        pinned:document.getElementById("an-pin")?.value === "1",
+      });
       STATE.announcements.unshift(_mapAnnouncements([a])[0]);
       closeModal(); toast("Announcement posted!"); nav("announcements");
     } catch(e) { toast(e.message || "Failed to post", "error"); }
@@ -675,6 +697,8 @@ function patchScriptWithAPI() {
       body:     document.getElementById("ean-bo")?.value.trim(),
       audience: document.getElementById("ean-au")?.value,
       priority: document.getElementById("ean-pr")?.value,
+      category: document.getElementById("ean-cat")?.value,
+      pinned: document.getElementById("ean-pin")?.value === "1",
     };
     try {
       const updated = await api.updateAnnouncement(id, payload);

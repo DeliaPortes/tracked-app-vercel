@@ -106,6 +106,7 @@ function lockAppOffline() {
   if (!hasRememberedToken) api.logout();
   STATE.currentUser = null;
   document.body.classList.remove("online-ready");
+  document.body.classList.remove("session-restoring");
   document.getElementById("app").style.display = "none";
   document.getElementById("login-page").style.display = "none";
   document.getElementById("offline-gate").classList.add("visible");
@@ -115,19 +116,72 @@ async function checkOnlineAccess() {
   const available = navigator.onLine !== false;
   const gate = document.getElementById("offline-gate");
   if (!available) {
+    document.body.classList.remove("online-ready");
     gate.classList.add("visible");
     return false;
   }
   gate.classList.remove("visible");
   document.body.classList.add("online-ready");
-  document.getElementById("login-page").style.display = "grid";
   return true;
 }
 
-window.checkOnlineAccess = checkOnlineAccess;
+let sessionRestorePromise = null;
+async function restoreSession() {
+  if (sessionRestorePromise) return sessionRestorePromise;
+  document.body.classList.add("session-restoring");
+  sessionRestorePromise = (async () => {
+    if (!await checkOnlineAccess()) {
+      document.body.classList.remove("session-restoring");
+      return false;
+    }
+
+    const token = api.getToken();
+    if (!token) {
+      document.getElementById("login-page").style.display = "grid";
+      document.body.classList.remove("session-restoring");
+      return false;
+    }
+
+    try {
+      const user = await api.getMe();
+      user.childId  = user.child_id || user.childId || null;
+      user.teacherId = user.teacher_id || user.teacherId || null;
+      STATE.currentUser = user;
+
+      await syncStateFromAPI();
+
+      document.getElementById("login-page").style.display = "none";
+      document.getElementById("app").style.display = "flex";
+
+      setTopbarAvatar(user);
+      document.getElementById("tb-name").textContent = user.name;
+      document.getElementById("tb-role").textContent =
+        user.role.charAt(0).toUpperCase() + user.role.slice(1);
+
+      buildSidebar(user.role);
+      updateUnreadBadge();
+      patchScriptWithAPI();
+      nav("dashboard");
+      console.log("[TrackEd] Auto-login from saved token ✓");
+      return true;
+    } catch (error) {
+      console.warn("[TrackEd] Saved token invalid, clearing:", error.message);
+      api.logout();
+      document.getElementById("login-page").style.display = "grid";
+      return false;
+    } finally {
+      document.body.classList.remove("session-restoring");
+    }
+  })().finally(() => {
+    sessionRestorePromise = null;
+  });
+  return sessionRestorePromise;
+}
+
+window.checkOnlineAccess = restoreSession;
 window.addEventListener("offline", lockAppOffline);
-window.addEventListener("online", checkOnlineAccess);
-checkOnlineAccess();
+window.addEventListener("online", restoreSession);
+restoreSession();
 setInterval(async () => {
   if (document.getElementById("app").style.display === "flex" && navigator.onLine === false) {
     lockAppOffline();
@@ -203,39 +257,6 @@ window.submitForgotPassword = async function() {
     tc.appendChild(t); setTimeout(() => t.remove(), 3200);
   }
 };
-
-// ── Auto-login if a valid token exists ───────────────────────────────────────
-(async function autoLogin() {
-  if (!await checkOnlineAccess()) return;
-  const token = api.getToken();
-  if (!token) return;
-
-  try {
-    const user = await api.getMe();
-    user.childId  = user.child_id || user.childId || null;
-    user.teacherId = user.teacher_id || user.teacherId || null;
-    STATE.currentUser = user;
-
-    await syncStateFromAPI();
-
-    document.getElementById("login-page").style.display = "none";
-    document.getElementById("app").style.display = "flex";
-
-    setTopbarAvatar(user);
-    document.getElementById("tb-name").textContent = user.name;
-    document.getElementById("tb-role").textContent =
-      user.role.charAt(0).toUpperCase() + user.role.slice(1);
-
-    buildSidebar(user.role);
-    updateUnreadBadge();
-    patchScriptWithAPI();
-    nav("dashboard");
-    console.log("[TrackEd] Auto-login from saved token ✓");
-  } catch (e) {
-    console.warn("[TrackEd] Saved token invalid, clearing:", e.message);
-    api.logout();
-  }
-})();
 
 const originalApproveTeacher = window.approveTeacher;
 window.approveTeacher = async function(id) {

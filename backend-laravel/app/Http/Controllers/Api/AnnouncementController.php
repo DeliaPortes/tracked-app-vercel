@@ -28,6 +28,8 @@ class AnnouncementController extends Controller
 
     public function store(Request $request): JsonResponse
     {
+        abort_unless(in_array($request->user()->role, ['admin', 'teacher'], true), 403, 'Not allowed.');
+
         $data = $request->validate([
             'title' => ['required', 'string', 'max:255'],
             'body' => ['required', 'string'],
@@ -90,11 +92,10 @@ class AnnouncementController extends Controller
         abort_if(! $record, 404, 'Announcement not found.');
 
         abort_unless(
-            $request->user()->role === 'admin'
-                || ($request->user()->role === 'teacher'
-                    && (int) $record->created_by_user_id === (int) $request->user()->id),
+            in_array($request->user()->role, ['admin', 'teacher'], true)
+                && (int) $record->created_by_user_id === (int) $request->user()->id,
             403,
-            'Not allowed.'
+            'You can only manage announcements you posted.'
         );
 
         return $record;
