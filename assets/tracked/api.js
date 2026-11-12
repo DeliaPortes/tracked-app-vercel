@@ -4,14 +4,22 @@
  * Falls back gracefully if the backend is offline (uses STATE data).
  */
 
-const API_BASE = "https://tracked-app-api.vercel.app/api";
+let API_BASE = window.TRACKED_API_BASE_URL || "https://tracked-app-api.vercel.app/api";
+
+window.setTrackEdApiBaseUrl = function(value) {
+  const parsed = new URL(value);
+  if (parsed.protocol !== "https:") throw new Error("TrackEd API URL must use HTTPS.");
+  API_BASE = value.replace(/\/+$/, "");
+  window.TRACKED_API_BASE_URL = API_BASE;
+};
 
 let _token = sessionStorage.getItem("sg_token") || null;
 
 // ── Core fetch wrapper ──────────────────────────────────────────────────────
 
 async function apiFetch(path, options = {}) {
-  const headers = { "Content-Type": "application/json" };
+  const isFormData = options.body instanceof FormData;
+  const headers = isFormData ? {} : { "Content-Type": "application/json" };
   if (_token) headers["Authorization"] = `Bearer ${_token}`;
 
   let resp;
@@ -20,7 +28,7 @@ async function apiFetch(path, options = {}) {
     resp = await fetch(`${API_BASE}${path}`, {
       ...options,
       headers: { ...headers, ...(options.headers || {}) },
-      body: options.body ? JSON.stringify(options.body) : undefined,
+      body: isFormData ? options.body : options.body ? JSON.stringify(options.body) : undefined,
     });
   } catch (error) {
     console.error("TrackEd API network/CORS failure:", {
@@ -144,7 +152,17 @@ const api = {
 
   // ── Messages ──────────────────────────────────────────────────────────────
   getMessages()       { return apiFetch("/messages"); },
-  sendMessage(data)   { return apiFetch("/messages", { method:"POST", body: data }); },
+  sendMessage(data, attachment = null) {
+    if (!attachment) return apiFetch("/messages", { method:"POST", body: data });
+    const body = new FormData();
+    Object.entries(data).forEach(([key, value]) => {
+      if (value !== null && value !== undefined) body.append(key, String(value));
+    });
+    body.append("attachment", attachment, attachment.name);
+    return apiFetch("/messages", { method:"POST", body });
+  },
+  updateMessage(id, body) { return apiFetch(`/messages/${id}`, { method:"PATCH", body:{body} }); },
+  deleteMessage(id)      { return apiFetch(`/messages/${id}`, { method:"DELETE" }); },
   markRead(id)        { return apiFetch(`/messages/${id}/read`, { method:"PATCH" }); },
 
   // ── Announcements ─────────────────────────────────────────────────────────
@@ -254,6 +272,7 @@ function _mapMessages(rows) {
     fromRole: m.fromRole || m.from_role,
     fromId:   m.fromId   || m.from_id,
     fromName: m.fromName || m.from_name,
+    toName: m.toName || m.to_name,
     toRole:   m.toRole   || m.to_role,
     toId:     m.toId     || m.to_id,
     subject:  m.subject,
@@ -263,6 +282,10 @@ function _mapMessages(rows) {
     read:     m.read,
     studentId: m.studentId || m.student_id,
     thread:   m.thread || m.thread_id,
+    imageUrl: m.imageUrl || m.image_url || null,
+    attachmentUrl: m.attachmentUrl || m.attachment_url || null,
+    attachmentName: m.attachmentName || m.attachment_name || null,
+    attachmentMimeType: m.attachmentMimeType || m.attachment_mime_type || null,
   }));
 }
 
@@ -591,18 +614,22 @@ function patchScriptWithAPI() {
     const sub    = document.getElementById("cm-sub")?.value.trim();
     const body   = document.getElementById("cm-body")?.value.trim();
     const sid    = document.getElementById("cm-sid")?.value || null;
+    const attachment = document.getElementById("cm-attachment")?.files?.[0] || null;
     if (!toVal)       { toast("Please select a recipient.", "error"); return; }
-    if (!sub || !body){ toast("Subject and message are required.", "error"); return; }
+    if (!sub || (!body && !attachment)){ toast("Add a subject and either a message or attachment.", "error"); return; }
     const [toRole, toId] = toVal.split("|");
     const payload = {
       fromName: u.name, toRole: toRole||"teacher", toId: toId||"teacher",
       subject: sub, body, studentId: sid, thread: null,
     };
     try {
-      const res = await api.sendMessage(payload);
+      const res = await api.sendMessage(payload, attachment);
       STATE.messages.unshift({
         id: res.id, fromRole: u.role, fromId: u.id, fromName: u.name,
-        toRole, toId, subject: sub, body,
+        toRole, toId, toName: toRole === "admin" ? u.adminName : null,
+        subject: sub, body, imageUrl: res.image_url || null,
+        attachmentUrl: res.attachment_url || null,
+        attachmentName: res.attachment_name || attachment?.name || null,
         date: new Date().toISOString().split("T")[0],
         time: new Date().toLocaleTimeString("en-PH",{hour:"2-digit",minute:"2-digit"}),
         read: false, studentId: sid, thread: null,

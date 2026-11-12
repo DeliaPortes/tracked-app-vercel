@@ -2357,6 +2357,11 @@ function pgMessages(el){
   let searchQ = '';
   let activePartnerId = null;
   let showArchived = false;
+  let messagePressTimer = null;
+
+  const escapeMessageHtml = value => String(value ?? '').replace(/[&<>"']/g, character => ({
+    '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;',
+  }[character]));
 
   function getThreads(){
     const all = STATE.messages.filter(m =>
@@ -2377,9 +2382,9 @@ function pgMessages(el){
         ? (m.toId === 'teacher'
             ? 'Ms. Maria Santos'
             : m.toId === 'admin'
-              ? 'Principal Roberto Cruz'
+              ? m.toName || u.adminName || 'School Admin'
               : STATE.parents.find(p => p.id === m.toId)?.name || m.toId)
-        : m.fromName;
+        : m.fromName || (m.fromRole === 'admin' ? u.adminName : null) || 'School Admin';
 
       if (!threadMap[partnerId]) {
         threadMap[partnerId] = {
@@ -2413,8 +2418,8 @@ function pgMessages(el){
       const q = searchQ.toLowerCase();
       threads = threads.filter(t =>
         t.partnerName.toLowerCase().includes(q) ||
-        t.lastMsg.subject.toLowerCase().includes(q) ||
-        t.lastMsg.body.toLowerCase().includes(q)
+        String(t.lastMsg.subject || '').toLowerCase().includes(q) ||
+        String(t.lastMsg.body || '').toLowerCase().includes(q)
       );
     }
 
@@ -2460,10 +2465,11 @@ function pgMessages(el){
         </div>`
       : alertHtml + threads.map(t => {
           const isMine = t.lastMsg.fromId === u.id;
+          const lastBody = t.lastMsg.body || (t.lastMsg.attachmentName ? `📎 ${t.lastMsg.attachmentName}` : '📷 Image');
           const preview =
             (isMine ? 'You: ' : '') +
-            t.lastMsg.body.slice(0, 55) +
-            (t.lastMsg.body.length > 55 ? '...' : '');
+            lastBody.slice(0, 55) +
+            (lastBody.length > 55 ? '...' : '');
 
           const isActive = t.partnerId === activePartnerId;
 
@@ -2495,10 +2501,10 @@ function pgMessages(el){
                 <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:3px">
                   <div style="font-size:14px;font-weight:${t.unread > 0 ? 700 : 600};
                     color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:65%">
-                    ${t.partnerName}
+                    ${escapeMessageHtml(t.partnerName)}
                   </div>
                   <div style="font-size:11px;color:var(--text3);flex-shrink:0">
-                    ${t.lastMsg.time}
+                    ${escapeMessageHtml(t.lastMsg.time || '')}
                   </div>
                 </div>
 
@@ -2569,19 +2575,30 @@ function pgMessages(el){
 
     const chatHTML = thread.messages.map((m, index) => {
       const isMine = m.fromId === u.id;
+      const bodyHtml = escapeMessageHtml(m.body).replace(/\n/g, '<br>');
+      const imageUrl = m.imageUrl || (m.attachmentUrl && /^image\//i.test(m.attachmentMimeType || '') ? m.attachmentUrl : null);
+      const attachmentHtml = imageUrl
+        ? `<a class="msg-attachment-image" href="${escapeMessageHtml(m.attachmentUrl || imageUrl)}" target="_blank" rel="noopener"><img src="${escapeMessageHtml(imageUrl)}" alt="Image attachment" loading="lazy"></a>`
+        : m.attachmentUrl
+          ? `<a class="msg-attachment-file" href="${escapeMessageHtml(m.attachmentUrl)}" target="_blank" rel="noopener" download="${escapeMessageHtml(m.attachmentName || 'message-attachment')}">📎 ${escapeMessageHtml(m.attachmentName || 'Download attachment')}</a>`
+          : '';
 
       return `
         <div style="display:flex;flex-direction:column;
           align-items:${isMine ? 'flex-end' : 'flex-start'};
           margin-bottom:12px;padding:0 8px">
 
-          <div class="msg-bubble-wrap" style="${isMine ? 'flex-direction:row-reverse' : ''}">
-            ${!isMine ? `<div class="msg-bubble-avatar">${ini(m.fromName || thread.partnerName)}</div>` : ''}
+          <div class="msg-bubble-wrap" style="${isMine ? 'flex-direction:row-reverse' : ''}"
+            oncontextmenu="showMessageActions(event,${m.id},'${partnerId}')"
+            onpointerdown="startMessagePress(event,${m.id},'${partnerId}')"
+            onpointerup="cancelMessagePress()" onpointerleave="cancelMessagePress()"
+            onpointercancel="cancelMessagePress()">
+            ${!isMine ? `<div class="msg-bubble-avatar">${escapeMessageHtml(ini(m.fromName || thread.partnerName))}</div>` : ''}
             <div>
               <div class="msg-bubble ${isMine ? 'outgoing' : 'incoming'}">
-              ${m.body.replace(/\n/g, '<br>')}
+              ${bodyHtml}${attachmentHtml}
               </div>
-              <div class="msg-bubble-meta" style="text-align:${isMine ? 'right' : 'left'}">${m.time || ''}</div>
+              <div class="msg-bubble-meta" style="text-align:${isMine ? 'right' : 'left'}">${escapeMessageHtml(m.time || '')}</div>
             </div>
 
           </div>
@@ -2595,9 +2612,9 @@ function pgMessages(el){
       <div class="msg-panel-head">
         <button class="btn btn-secondary btn-xs msg-back-btn" onclick="closeMessageDetail()" aria-label="Back to messages" title="Back to messages">Back</button>
         <div class="msg-contact">
-          <div class="av av-40 av-blue">${ini(thread.partnerName)}</div>
+          <div class="av av-40 av-blue">${escapeMessageHtml(ini(thread.partnerName))}</div>
           <div>
-            <div class="msg-contact-name">${thread.partnerName}</div>
+            <div class="msg-contact-name">${escapeMessageHtml(thread.partnerName)}</div>
             <div class="msg-panel-meta">${thread.messages.length} message${thread.messages.length===1?'':'s'} in this conversation</div>
           </div>
         </div>
@@ -2612,16 +2629,31 @@ function pgMessages(el){
         ${chatHTML}
       </div>
       <div class="msg-panel-reply">
-        <label class="sr-only" for="reply-area">Reply to ${thread.partnerName}</label>
+        <label class="sr-only" for="reply-area">Reply to ${escapeMessageHtml(thread.partnerName)}</label>
         <textarea id="reply-area" placeholder="Write a reply..."></textarea>
+        <input id="reply-attachment" type="file" accept="image/*,.pdf,.doc,.docx,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document" hidden onchange="showReplyAttachment(this)">
+        <button class="btn btn-secondary msg-attach-btn" type="button" onclick="document.getElementById('reply-attachment').click()" aria-label="Attach image or document" title="Attach image or document">📎</button>
         <button class="btn btn-primary msg-send-btn" type="button" onclick="sendReply('${partnerId}')" aria-label="Send reply">Send</button>
       </div>
     `;
     detail.querySelector('#reply-area').focus();
 
+    window.showReplyAttachment = input => {
+      const file = input.files?.[0];
+      let label = detail.querySelector('.msg-selected-attachment');
+      if (!label) {
+        label = document.createElement('span');
+        label.className = 'msg-selected-attachment';
+        detail.querySelector('.msg-panel-reply').prepend(label);
+      }
+      label.textContent = file ? file.name : '';
+    };
+
     window.sendReply = function(toPartnerId){
       const txt = document.getElementById('reply-area').value.trim();
-      if (!txt) return;
+      const fileInput = document.getElementById('reply-attachment');
+      const attachment = fileInput?.files?.[0] || null;
+      if (!txt && !attachment) return;
 
       const newMsg = {
         id: STATE.nextMsgId++,
@@ -2629,17 +2661,68 @@ function pgMessages(el){
         fromId: u.id,
         fromName: u.name,
         toId: toPartnerId,
+        toRole: thread.messages.find(message => message.fromId === u.id)?.toRole
+          || thread.messages.find(message => message.fromId !== u.id)?.fromRole
+          || 'admin',
+        subject: `Re: ${thread.lastMsg.subject || 'Message'}`,
         body: txt,
         date: new Date().toISOString().split('T')[0],
         time: new Date().toLocaleTimeString('en-PH', {hour:'2-digit',minute:'2-digit'}),
         read: false
       };
 
-      STATE.messages.unshift(newMsg);
-      updateUnreadBadge();
-      buildSidebar(u.role);
-      closeModal();
-      setTimeout(() => openThread(toPartnerId), 100);
+      const deliverReply = async () => {
+        try {
+          if (typeof api !== 'undefined' && api.getToken()) {
+            const result = await api.sendMessage({
+              toRole: newMsg.toRole,
+              toId: toPartnerId,
+              subject: newMsg.subject,
+              body: txt,
+              thread: thread.lastMsg.thread || thread.lastMsg.id,
+            }, attachment);
+            newMsg.id = result.id;
+            newMsg.imageUrl = result.image_url || null;
+            newMsg.attachmentUrl = result.attachment_url || null;
+            newMsg.attachmentName = result.attachment_name || attachment?.name || null;
+          }
+          STATE.messages.unshift(newMsg);
+          updateUnreadBadge();
+          buildSidebar(u.role);
+          openThread(toPartnerId);
+        } catch (error) {
+          toast(error.message || 'Message could not be sent.', 'error');
+        }
+      };
+      deliverReply();
+    };
+
+    window.showMessageActions = (event, messageId, threadPartnerId) => {
+      event?.preventDefault();
+      window.cancelMessagePress();
+      const message = STATE.messages.find(item => String(item.id) === String(messageId));
+      if (!message) return;
+      const canEdit = String(message.fromId) === String(u.id);
+      openModal(`
+        <div class="modal-header"><div class="modal-title">Message options</div><button class="modal-close" onclick="closeModal()">✕</button></div>
+        <div class="modal-body"><p class="ts tm">Choose an action for this message.</p></div>
+        <div class="modal-footer">
+          <button class="btn btn-secondary" onclick="closeModal()">Cancel</button>
+          ${canEdit ? `<button class="btn btn-secondary" onclick="editMessage(${message.id},'${threadPartnerId}')">Edit</button>` : ''}
+          <button class="btn btn-danger" onclick="deleteMessage(${message.id},'${threadPartnerId}')">Delete</button>
+        </div>`);
+    };
+    window.startMessagePress = (event, messageId, threadPartnerId) => {
+      if (event.pointerType === 'mouse') return;
+      window.cancelMessagePress();
+      messagePressTimer = setTimeout(() => {
+        messagePressTimer = null;
+        window.showMessageActions(null, messageId, threadPartnerId);
+      }, 550);
+    };
+    window.cancelMessagePress = () => {
+      if (messagePressTimer) clearTimeout(messagePressTimer);
+      messagePressTimer = null;
     };
   }
 
@@ -2657,11 +2740,41 @@ function pgMessages(el){
     openThread(partnerId);
   };
 
-  window.deleteMessage = function(messageId, partnerId){
-    showConfirm('Delete Message','Permanently delete this message?',()=>{
-      STATE.messages = STATE.messages.filter(message => message.id !== messageId);
-      toast('Message deleted.');
+  window.editMessage = function(messageId, partnerId){
+    const message = STATE.messages.find(item => String(item.id) === String(messageId));
+    if (!message || String(message.fromId) !== String(u.id)) return;
+    closeModal();
+    const initialBody = escapeMessageHtml(message.body);
+    openModal(`
+      <div class="modal-header"><div class="modal-title">Edit message</div><button class="modal-close" onclick="closeModal()">✕</button></div>
+      <div class="modal-body"><label class="sr-only" for="edit-message-body">Message</label><textarea id="edit-message-body" style="width:100%;min-height:120px">${initialBody}</textarea></div>
+      <div class="modal-footer"><button class="btn btn-secondary" onclick="closeModal()">Cancel</button><button class="btn btn-primary" onclick="saveMessageEdit(${message.id},'${partnerId}')">Save</button></div>`);
+  };
+  window.saveMessageEdit = async function(messageId, partnerId){
+    const message = STATE.messages.find(item => String(item.id) === String(messageId));
+    const body = document.getElementById('edit-message-body')?.value.trim();
+    if (!message || body === undefined) { toast('Message could not be updated.', 'error'); return; }
+    try {
+      if (typeof api !== 'undefined' && api.getToken()) await api.updateMessage(messageId, body);
+      message.body = body;
+      closeModal();
       openThread(partnerId);
+      toast('Message updated.');
+    } catch (error) {
+      toast(error.message || 'Message could not be updated.', 'error');
+    }
+  };
+  window.deleteMessage = function(messageId, partnerId){
+    closeModal();
+    showConfirm('Delete Message','Permanently delete this message?',async()=>{
+      try {
+        if (typeof api !== 'undefined' && api.getToken()) await api.deleteMessage(messageId);
+        STATE.messages = STATE.messages.filter(message => String(message.id) !== String(messageId));
+        toast('Message deleted.');
+        openThread(partnerId);
+      } catch (error) {
+        toast(error.message || 'Message could not be deleted.', 'error');
+      }
     });
   };
 
@@ -2748,11 +2861,11 @@ function openComposeModal(){
   const u=STATE.currentUser;
   const toOptions = u.role==='teacher'?
     `<option value="">-- Select recipient --</option>
-     <option value="admin|admin">Principal Roberto Cruz (Admin)</option>
+     <option value="admin|admin">${u.adminName||'School Admin'} (Admin)</option>
      ${STATE.parents.filter(p=>p.children.some(cid=>STATE.students.find(s=>s.id===cid&&s.section===u.section&&s.grade===u.grade))).map(p=>`<option value="parent|${p.id}">Parent: ${p.name}</option>`).join('')}`
     :u.role==='parent'?
     `<option value="teacher|teacher">Ms. Maria Santos (Teacher)</option>
-     <option value="admin|admin">Principal Roberto Cruz (Admin)</option>`
+     <option value="admin|admin">${u.adminName||'School Admin'} (Admin)</option>`
     :`<option value="">-- Select recipient --</option>
      ${STATE.teachers.map(t=>`<option value="teacher|${t.id}">${t.name} (Teacher)</option>`).join('')}
      <option value="all|all">All Teachers (Broadcast)</option>`;
@@ -2768,6 +2881,7 @@ function openComposeModal(){
       ${u.role!=='parent'?`<div class="fg"><label>Regarding Student (optional)</label><select id="cm-sid">${studentOptions}</select></div>`:''}
       <div class="fg"><label>Subject*</label><input id="cm-sub" placeholder="Message subject"></div>
       <div class="fg"><label>Message*</label><textarea id="cm-body" placeholder="Write your message here..." style="min-height:120px"></textarea></div>
+      <div class="fg"><label for="cm-attachment">Attach image, PDF, or Word document (max 5 MB)</label><input id="cm-attachment" type="file" accept="image/*,.pdf,.doc,.docx,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document"></div>
     </div>
   </div>
   <div class="modal-footer"><button class="btn btn-secondary" onclick="closeModal()">Cancel</button><button class="btn btn-primary" onclick="sendCompose()">Send Message</button></div>`);
@@ -2778,9 +2892,10 @@ async function sendCompose(){
   const toVal=document.getElementById('cm-to')?.value;
   const sub=document.getElementById('cm-sub')?.value.trim();
   const body=document.getElementById('cm-body')?.value.trim();
+  const attachment=document.getElementById('cm-attachment')?.files?.[0]||null;
   const sid=document.getElementById('cm-sid')?.value||null;
   if(!toVal){ toast('Please select a recipient.','error'); return; }
-  if(!sub||!body){ toast('Subject and message are required.','error'); return; }
+  if(!sub||(!body&&!attachment)){ toast('Add a subject and either a message or attachment.','error'); return; }
   const [toRole,toId]=toVal?toVal.split('|'):['',''];
   const newMsg={
     id:STATE.nextMsgId++,
@@ -2794,8 +2909,11 @@ async function sendCompose(){
   let delivery='local';
   if(typeof api!=='undefined'&&api.getToken()){
     try{
-      const result=await api.sendMessage({toRole,toId,subject:sub,body,studentId:sid});
+      const result=await api.sendMessage({toRole,toId,subject:sub,body,studentId:sid},attachment);
       newMsg.id=result.id||newMsg.id;
+      newMsg.imageUrl=result.image_url||null;
+      newMsg.attachmentUrl=result.attachment_url||null;
+      newMsg.attachmentName=result.attachment_name||attachment?.name||null;
       delivery=result.delivery||'in_app';
     }catch(error){
       toast(error.message||'Message could not be sent.','error');

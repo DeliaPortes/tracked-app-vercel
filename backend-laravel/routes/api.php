@@ -66,6 +66,10 @@ Route::get('/messages/{message}/image', [MessageController::class, 'showImage'])
     ->middleware('signed')
     ->name('messages.image')
     ->whereNumber('message');
+Route::get('/messages/{message}/attachment', [MessageController::class, 'showAttachment'])
+    ->middleware('signed')
+    ->name('messages.attachment')
+    ->whereNumber('message');
 
 Route::middleware('auth:sanctum')->group(function () {
     Route::post('/auth/logout', [AuthController::class, 'logout']);
@@ -117,6 +121,8 @@ Route::middleware('auth:sanctum')->group(function () {
 
     Route::get('/messages', [MessageController::class, 'index']);
     Route::post('/messages', [MessageController::class, 'store']);
+    Route::patch('/messages/{message}', [MessageController::class, 'update'])
+        ->whereNumber('message');
     Route::patch('/messages/{message}/read', [MessageController::class, 'markRead']);
     Route::delete('/messages/{message}', [MessageController::class, 'destroy'])
         ->whereNumber('message');

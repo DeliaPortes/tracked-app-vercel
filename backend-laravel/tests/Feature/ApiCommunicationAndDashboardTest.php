@@ -104,7 +104,7 @@ class ApiCommunicationAndDashboardTest extends TestCase
         ], $this->auth($teacher))
             ->assertCreated()
             ->assertJsonPath('message', 'Message sent.')
-            ->assertJsonStructure(['image_url']);
+            ->assertJsonStructure(['image_url', 'attachment_url']);
         Auth::forgetGuards();
 
         $imageId = $sent->json('id');
@@ -118,7 +118,7 @@ class ApiCommunicationAndDashboardTest extends TestCase
             ->assertContent($image->get());
         $this->getJson('/api/messages', $this->auth($parent))
             ->assertOk()
-            ->assertJsonStructure(['0' => ['image_url']])
+            ->assertJsonStructure(['0' => ['image_url', 'attachment_url']])
             ->assertJsonMissingPath('0.image_data');
         Auth::forgetGuards();
 
@@ -144,6 +144,82 @@ class ApiCommunicationAndDashboardTest extends TestCase
             ->assertJsonCount(1)
             ->assertJsonPath('0.id', $textMessage->json('id'))
             ->assertJsonPath('0.body', 'Bring your notebook.');
+    }
+
+    public function test_message_attachments_support_pdf_and_sender_can_edit_messages(): void
+    {
+        $this->seedSchool();
+        $this->seedStudent('S001', 'T001', 'P001', 'Grade 1', 'Sampaguita');
+        $teacher = $this->makeUser('teacher', 'T001', 'teacher@example.test');
+        $parent = $this->makeUser('parent', 'P001', 'parent@example.test');
+        $pdf = UploadedFile::fake()->createWithContent('progress-report.pdf', "%PDF-1.4\nTrackEd report");
+
+        $sent = $this->post('/api/messages', [
+            'toRole' => 'parent',
+            'toId' => 'P001',
+            'subject' => 'Progress report',
+            'attachment' => $pdf,
+            'studentId' => 'S001',
+        ], $this->auth($teacher))
+            ->assertCreated()
+            ->assertJsonPath('attachment_name', 'progress-report.pdf')
+            ->assertJsonStructure(['attachment_url']);
+        Auth::forgetGuards();
+
+        $attachment = DB::table('messages')->where('id', $sent->json('id'))->first();
+        $this->assertSame(base64_encode($pdf->get()), $attachment->attachment_data);
+        $this->assertSame('progress-report.pdf', $attachment->attachment_name);
+        $this->get($sent->json('attachment_url'))
+            ->assertOk()
+            ->assertHeader('Content-Type', 'application/pdf')
+            ->assertHeader('Content-Disposition', 'attachment; filename=progress-report.pdf')
+            ->assertContent($pdf->get());
+        Auth::forgetGuards();
+
+        $this->patchJson('/api/messages/'.$sent->json('id'), [
+            'body' => 'Updated report message.',
+        ], $this->auth($parent))->assertForbidden();
+        Auth::forgetGuards();
+        $this->patchJson('/api/messages/'.$sent->json('id'), [
+            'body' => 'Updated report message.',
+        ], $this->auth($teacher))
+            ->assertOk()
+            ->assertJsonPath('body', 'Updated report message.');
+        Auth::forgetGuards();
+
+        $this->getJson('/api/messages', $this->auth($parent))
+            ->assertOk()
+            ->assertJsonPath('0.body', 'Updated report message.')
+            ->assertJsonPath('0.attachment_name', 'progress-report.pdf')
+            ->assertJsonStructure(['0' => ['attachment_url']]);
+    }
+
+    public function test_messages_use_the_current_admin_name_instead_of_a_stale_sender_name(): void
+    {
+        $this->seedSchool();
+        $admin = $this->makeUser('admin', 'A001', 'admin@example.test');
+        $admin->forceFill(['name' => 'Current School Admin'])->save();
+        $teacher = $this->makeUser('teacher', 'T001', 'teacher@example.test');
+        DB::table('messages')->insert([
+            'from_role' => 'admin',
+            'from_id' => 'A001',
+            'from_name' => 'Default Admin',
+            'to_role' => 'teacher',
+            'to_id' => 'T001',
+            'subject' => 'Welcome',
+            'body' => 'Hello.',
+            'date' => '2026-11-12',
+            'time' => '09:00 AM',
+            'is_read' => false,
+        ]);
+
+        $this->getJson('/api/me', $this->auth($teacher))
+            ->assertOk()
+            ->assertJsonPath('adminName', 'Current School Admin');
+        Auth::forgetGuards();
+        $this->getJson('/api/messages', $this->auth($teacher))
+            ->assertOk()
+            ->assertJsonPath('0.from_name', 'Current School Admin');
     }
 
     public function test_announcements_are_audience_scoped_and_teacher_managed_by_author(): void

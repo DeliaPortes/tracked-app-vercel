@@ -1,5 +1,7 @@
-import 'package:flutter/material.dart';
+import 'dart:async';
 import 'dart:convert';
+
+import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:webview_flutter/webview_flutter.dart';
@@ -32,6 +34,10 @@ class TrackEdWebView extends StatefulWidget {
 }
 
 class _TrackEdWebViewState extends State<TrackEdWebView> {
+  static const _apiBaseUrl = String.fromEnvironment(
+    'TRACKED_API_BASE_URL',
+    defaultValue: 'https://tracked-app-api.vercel.app/api',
+  );
   late final WebViewController controller;
   static const _downloadChannel = MethodChannel('tracked_app/downloads');
   static const _openDownloadChannel = MethodChannel(
@@ -67,6 +73,7 @@ class _TrackEdWebViewState extends State<TrackEdWebView> {
           },
           onPageFinished: (url) {
             debugPrint('Loaded: $url');
+            unawaited(_configureApiBaseUrl());
           },
           onWebResourceError: (error) {
             debugPrint('WebView Error: ${error.description}');
@@ -78,14 +85,29 @@ class _TrackEdWebViewState extends State<TrackEdWebView> {
       final androidController = controller.platform as AndroidWebViewController;
 
       androidController.setOnShowFileSelector((params) async {
-        final isImage = params.acceptTypes.any(
+        final acceptTypes = params.acceptTypes.map(
+          (type) => type.toLowerCase(),
+        );
+        final acceptsImages = acceptTypes.any(
           (type) => type.startsWith('image/'),
         );
+        final isImageOnly =
+            acceptsImages &&
+            acceptTypes.every((type) => type.startsWith('image/'));
+        final isSpreadsheet = acceptTypes.any(
+          (type) =>
+              type.contains('csv') ||
+              type.contains('spreadsheet') ||
+              type.contains('excel'),
+        );
+        final allowedExtensions = isSpreadsheet
+            ? ['csv', 'xls', 'xlsx']
+            : ['jpg', 'jpeg', 'png', 'gif', 'webp', 'pdf', 'doc', 'docx'];
         try {
           final files = await FilePicker.pickFiles(
-            type: isImage ? FileType.image : FileType.custom,
-            allowedExtensions: isImage ? null : ['csv', 'xls', 'xlsx'],
-            dialogTitle: isImage ? 'Select profile picture' : 'Select file',
+            type: isImageOnly ? FileType.image : FileType.custom,
+            allowedExtensions: isImageOnly ? null : allowedExtensions,
+            dialogTitle: isImageOnly ? 'Select profile picture' : 'Select file',
           );
           final path = files.isEmpty ? null : files.first.path;
           return path == null ? <String>[] : [Uri.file(path).toString()];
@@ -104,6 +126,16 @@ class _TrackEdWebViewState extends State<TrackEdWebView> {
     }
 
     loadTrackEd();
+  }
+
+  Future<void> _configureApiBaseUrl() async {
+    try {
+      await controller.runJavaScript(
+        'window.setTrackEdApiBaseUrl(${jsonEncode(_apiBaseUrl)});',
+      );
+    } catch (error) {
+      debugPrint('TrackEd API URL configuration failed: $error');
+    }
   }
 
   Future<void> _openExternalLink(String url) async {

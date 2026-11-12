@@ -11,6 +11,7 @@ use Illuminate\Http\Response;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\URL;
 use Illuminate\Validation\Rule;
+use Symfony\Component\HttpFoundation\HeaderUtils;
 
 class MessageController extends Controller
 {
@@ -21,44 +22,61 @@ class MessageController extends Controller
             'after' => ['sometimes', 'integer', 'min:0'],
         ]);
         $query = DB::table('messages')
+            ->leftJoin('users as sender', function ($join): void {
+                $join->on('sender.role', '=', 'messages.from_role')
+                    ->on('sender.linked_id', '=', 'messages.from_id');
+            })
+            ->leftJoin('users as recipient', function ($join): void {
+                $join->on('recipient.role', '=', 'messages.to_role')
+                    ->on('recipient.linked_id', '=', 'messages.to_id');
+            })
             ->where(function ($query) use ($user): void {
                 $query->where(function ($sent) use ($user): void {
-                    $sent->where('from_role', $user->role)->where('from_id', $user->linked_id);
+                    $sent->where('messages.from_role', $user->role)->where('messages.from_id', $user->linked_id);
                 })->orWhere(function ($received) use ($user): void {
-                    $received->where('to_role', $user->role)->where('to_id', $user->linked_id);
+                    $received->where('messages.to_role', $user->role)->where('messages.to_id', $user->linked_id);
                 });
             });
         if (isset($validated['after'])) {
-            $query->where('id', '>', $validated['after']);
+            $query->where('messages.id', '>', $validated['after']);
         }
         $messages = $query
             ->select([
-                'id',
-                'from_role',
-                'from_id',
-                'from_name',
-                'to_role',
-                'to_id',
-                'subject',
-                'body',
-                'date',
-                'time',
-                'is_read',
-                'student_id',
-                'thread_id',
+                'messages.id',
+                'messages.from_role',
+                'messages.from_id',
+                'messages.from_name',
+                'messages.to_role',
+                'messages.to_id',
+                'messages.subject',
+                'messages.body',
+                'messages.date',
+                'messages.time',
+                'messages.is_read',
+                'messages.student_id',
+                'messages.thread_id',
+                'messages.attachment_name',
+                'messages.attachment_mime_type',
+                'recipient.name as to_name',
             ])
-            ->selectRaw('image_data IS NOT NULL AS has_image')
-            ->orderBy('id')
+            ->selectRaw('COALESCE(sender.name, messages.from_name) AS current_from_name')
+            ->selectRaw('(messages.image_data IS NOT NULL OR messages.attachment_data IS NOT NULL) AS has_attachment')
+            ->selectRaw("(messages.image_data IS NOT NULL OR (messages.attachment_data IS NOT NULL AND messages.attachment_mime_type LIKE 'image/%')) AS has_image")
+            ->orderBy('messages.id')
             ->get();
 
         return response()->json($messages->map(function (object $message): array {
             $record = (array) $message;
+            $record['from_name'] = $record['current_from_name'];
             $record['read'] = (bool) $record['is_read'];
+            $record['attachment_url'] = (bool) $record['has_attachment']
+                ? URL::temporarySignedRoute('messages.attachment', now()->addDays(7), ['message' => $record['id']])
+                : null;
             $record['image_url'] = (bool) $record['has_image']
                 ? URL::temporarySignedRoute('messages.image', now()->addDays(7), ['message' => $record['id']])
                 : null;
             unset($record['is_read']);
-            unset($record['has_image']);
+            unset($record['has_attachment'], $record['has_image'], $record['current_from_name']);
 
             return $record;
         }));
@@ -70,8 +88,15 @@ class MessageController extends Controller
             'toRole' => ['required', Rule::in(['teacher', 'parent', 'admin'])],
             'toId' => ['required', 'string', 'max:20'],
             'subject' => ['required', 'string', 'max:255'],
-            'body' => ['nullable', 'string', 'required_without:image'],
+            'body' => ['nullable', 'string', 'required_without_all:image,attachment', 'max:10000'],
             'image' => ['sometimes', 'nullable', 'image', 'mimes:jpeg,jpg,png,gif,webp', 'max:5120'],
+            'attachment' => [
+                'sometimes',
+                'nullable',
+                'file',
+                'mimes:jpeg,jpg,png,gif,webp,pdf,doc,docx',
+                'max:5120',
+            ],
             'studentId' => ['sometimes', 'nullable', 'string', 'exists:students,id'],
             'thread' => ['sometimes', 'nullable', 'integer', 'min:1'],
         ]);
@@ -113,6 +138,9 @@ class MessageController extends Controller
         }
 
         $image = $request->file('image');
+        $attachment = $request->file('attachment');
+        $uploadedFile = $attachment ?? $image;
+        $isImage = $uploadedFile && str_starts_with((string) $uploadedFile->getMimeType(), 'image/');
         $id = DB::table('messages')->insertGetId([
             'from_role' => $user->role,
             'from_id' => $user->linked_id,
@@ -128,6 +156,9 @@ class MessageController extends Controller
             'thread_id' => $data['thread'] ?? null,
             'image_data' => $image ? base64_encode($image->get()) : null,
             'image_mime_type' => $image?->getMimeType(),
+            'attachment_data' => $attachment ? base64_encode($attachment->get()) : null,
+            'attachment_mime_type' => $attachment?->getMimeType(),
+            'attachment_name' => $attachment?->getClientOriginalName(),
         ]);
 
         DB::table('device_tokens')
@@ -136,17 +167,45 @@ class MessageController extends Controller
             ->each(fn ($deviceId) => SendPushNotification::dispatch(
                 (int) $deviceId,
                 $user->name,
-                mb_strimwidth($data['body'] ?? 'Image attachment', 0, 180, '…')
+                mb_strimwidth(
+                    $data['body'] ?: ($uploadedFile?->getClientOriginalName() ?? 'Image attachment'),
+                    0,
+                    180,
+                    '…'
+                )
             )->afterCommit());
 
         return response()->json([
             'id' => $id,
-            'image_url' => $image
+            'image_url' => $isImage
                 ? URL::temporarySignedRoute('messages.image', now()->addDays(7), ['message' => $id])
                 : null,
+            'attachment_url' => $uploadedFile
+                ? URL::temporarySignedRoute('messages.attachment', now()->addDays(7), ['message' => $id])
+                : null,
+            'attachment_name' => $attachment?->getClientOriginalName(),
             'message' => 'Message sent.',
             'delivery' => 'in_app',
         ], 201);
+    }
+
+    public function update(Request $request, string $message): JsonResponse
+    {
+        $data = $request->validate([
+            'body' => ['present', 'string', 'max:10000'],
+        ]);
+        $user = $request->user();
+        $record = DB::table('messages')
+            ->where('id', $message)
+            ->where('from_role', $user->role)
+            ->where('from_id', $user->linked_id)
+            ->first(['id']);
+        abort_if(! $record && ! DB::table('messages')->where('id', $message)->exists(), 404, 'Message not found.');
+        abort_if(! $record, 403, 'Only the sender can edit this message.');
+
+        DB::table('messages')->where('id', $message)->update(['body' => $data['body']]);
+
+        return response()->json(['message' => 'Message updated.', 'body' => $data['body']]);
     }
 
     public function markRead(Request $request, string $message): JsonResponse
@@ -172,11 +231,36 @@ class MessageController extends Controller
 
     public function showImage(string $message): Response
     {
-        $record = DB::table('messages')->where('id', $message)->first(['image_data', 'image_mime_type']);
-        abort_if(! $record || ! $record->image_data, 404, 'Image not found.');
+        $record = DB::table('messages')
+            ->where('id', $message)
+            ->first(['image_data', 'image_mime_type', 'attachment_data', 'attachment_mime_type']);
+        abort_if(! $record, 404, 'Image not found.');
+        $data = $record->image_data ?: $record->attachment_data;
+        $mimeType = $record->image_mime_type ?: $record->attachment_mime_type;
+        abort_if(! $data || ! str_starts_with((string) $mimeType, 'image/'), 404, 'Image not found.');
 
-        return response(base64_decode($record->image_data, true), 200, [
-            'Content-Type' => $record->image_mime_type,
+        return response(base64_decode($data, true), 200, [
+            'Content-Type' => $mimeType,
+            'Cache-Control' => 'private, max-age=3600',
+            'X-Content-Type-Options' => 'nosniff',
+        ]);
+    }
+
+    public function showAttachment(string $message): Response
+    {
+        $record = DB::table('messages')
+            ->where('id', $message)
+            ->first(['image_data', 'image_mime_type', 'attachment_data', 'attachment_mime_type', 'attachment_name']);
+        abort_if(! $record, 404, 'Attachment not found.');
+        $data = $record->attachment_data ?: $record->image_data;
+        $mimeType = $record->attachment_mime_type ?: $record->image_mime_type;
+        abort_if(! $data || ! $mimeType, 404, 'Attachment not found.');
+
+        $name = $record->attachment_name ?: 'message-attachment';
+
+        return response(base64_decode($data, true), 200, [
+            'Content-Type' => $mimeType,
+            'Content-Disposition' => HeaderUtils::makeDisposition('attachment', $name),
             'Cache-Control' => 'private, max-age=3600',
             'X-Content-Type-Options' => 'nosniff',
         ]);

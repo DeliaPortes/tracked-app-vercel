@@ -12,7 +12,12 @@ window.doLogin = async function() {
   if (!email || !password) { toast("Email and password are required.", "error"); return; }
 
   const btn = document.querySelector(".login-cta");
-  if (btn) { btn.textContent = "Signing in…"; btn.disabled = true; }
+  const idleLabel = btn?.textContent || "Sign In to TrackEd";
+  if (btn) {
+    btn.innerHTML = '<span class="login-spinner" aria-hidden="true"></span><span>Signing in…</span>';
+    btn.disabled = true;
+    btn.setAttribute("aria-busy", "true");
+  }
 
   let user = null;
 
@@ -39,13 +44,21 @@ window.doLogin = async function() {
       candidate.email === email && candidate.password === password
     );
     if (!localUser) {
-      if (btn) { btn.textContent = "Sign In to TrackEd"; btn.disabled = false; }
+      if (btn) {
+        btn.textContent = idleLabel;
+        btn.disabled = false;
+        btn.removeAttribute("aria-busy");
+      }
       toast(apiErr.message || "TrackEd is currently unavailable.", "error");
       return;
     }
     if (localUser.role === "parent" &&
         !STATE.students.some(student => String(student.parentId) === String(localUser.id))) {
-      if (btn) { btn.textContent = "Sign In to TrackEd"; btn.disabled = false; }
+      if (btn) {
+        btn.textContent = idleLabel;
+        btn.disabled = false;
+        btn.removeAttribute("aria-busy");
+      }
       toast("Parent accounts must be linked to a student before signing in.", "error");
       return;
     }
@@ -53,7 +66,11 @@ window.doLogin = async function() {
     STATE.currentUser = user;
   }
 
-  if (btn) { btn.textContent = "Sign In to TrackEd"; btn.disabled = false; }
+  if (btn) {
+    btn.textContent = idleLabel;
+    btn.disabled = false;
+    btn.removeAttribute("aria-busy");
+  }
 
   // ── Boot the app UI ───────────────────────────────────────────────────────
   document.getElementById("login-page").style.display = "none";
