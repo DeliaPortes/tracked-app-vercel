@@ -15,8 +15,9 @@ function handle_pending_teachers($method, $id, $sub = null) {
         foreach (['name', 'email', 'password', 'grade', 'section'] as $req) {
             if (empty($b[$req])) json_error("Field '$req' is required.");
         }
-        $exists = $pdo->prepare('SELECT id FROM users WHERE email = ? UNION SELECT id FROM pending_teachers WHERE email = ?');
-        $exists->execute([$b['email'], $b['email']]);
+        $email = strtolower(trim($b['email']));
+        $exists = $pdo->prepare('SELECT id FROM users WHERE LOWER(email) = ? UNION SELECT id FROM pending_teachers WHERE LOWER(email) = ?');
+        $exists->execute([$email, $email]);
         if ($exists->fetch()) json_error('This email is already registered or pending approval.', 409);
 
         $last = $pdo->query('SELECT id FROM pending_teachers ORDER BY id DESC LIMIT 1')->fetch();
@@ -25,7 +26,7 @@ function handle_pending_teachers($method, $id, $sub = null) {
 
         $pdo->prepare('INSERT INTO pending_teachers (id,name,email,phone,grade,section,password,applied_date,status)
             VALUES (?,?,?,?,?,?,?,CURDATE(),?)')
-            ->execute([$newId, $b['name'], $b['email'], $b['phone'] ?? '', $b['grade'], $b['section'],
+            ->execute([$newId, $b['name'], $email, $b['phone'] ?? '', $b['grade'], $b['section'],
                        password_hash($b['password'], PASSWORD_BCRYPT), 'pending']);
 
         json_response(['message' => "Registration submitted! Please wait for the admin's approval."], 201);
@@ -40,10 +41,14 @@ function handle_pending_teachers($method, $id, $sub = null) {
     }
 
     if ($method === 'POST' && $id) {
-        $stmt = $pdo->prepare('SELECT * FROM pending_teachers WHERE id = ?');
+        $pdo->beginTransaction();
+        $stmt = $pdo->prepare('SELECT * FROM pending_teachers WHERE id = ? FOR UPDATE');
         $stmt->execute([$id]);
         $pending = $stmt->fetch();
-        if (!$pending) json_error('Registration not found.', 404);
+        if (!$pending || $pending['status'] !== 'pending') {
+            $pdo->rollBack();
+            json_error('Registration not found or already processed.', 404);
+        }
 
         // route[2] is "approve" or "reject", already passed in as $sub.
         $action = $sub;
@@ -61,14 +66,17 @@ function handle_pending_teachers($method, $id, $sub = null) {
                 ->execute(['teacher', $teacherId, $pending['email'], $pending['password'], $pending['name'], $pending['phone']]);
 
             $pdo->prepare('UPDATE pending_teachers SET status = ? WHERE id = ?')->execute(['approved', $id]);
+            $pdo->commit();
             json_response(['message' => $pending['name'] . ' approved and can now log in!']);
         }
 
         if ($action === 'reject') {
             $pdo->prepare('UPDATE pending_teachers SET status = ? WHERE id = ?')->execute(['rejected', $id]);
+            $pdo->commit();
             json_response(['message' => $pending['name'] . '\'s application rejected.']);
         }
 
+        $pdo->rollBack();
         json_error('Unknown action. Use /pending-teachers/{id}/approve or /reject.', 400);
     }
 

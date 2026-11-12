@@ -127,12 +127,13 @@ function handle_messages($method, $id, $sub) {
         if (!empty($b['studentId']) && !can_access_student($user, $b['studentId'])) {
             json_error('Not allowed.', 403);
         }
+        $sentAt = new DateTimeImmutable('now', new DateTimeZone('Asia/Manila'));
         $stmt = $pdo->prepare('INSERT INTO messages (from_role,from_id,from_name,to_role,to_id,subject,body,date,time,is_read,student_id,thread_id)
-            VALUES (?,?,?,?,?,?,?,CURDATE(),?,0,?,?)');
+            VALUES (?,?,?,?,?,?,?,?,?,0,?,?)');
         $stmt->execute([
             $user['role'], $user['id'], $user['name'],
             $b['toRole'], $b['toId'], $b['subject'], $b['body'],
-            date('h:i A'), $b['studentId'] ?? null, $b['thread'] ?? null,
+            $sentAt->format('Y-m-d'), $sentAt->format('h:i A'), $b['studentId'] ?? null, $b['thread'] ?? null,
         ]);
         $delivery = 'in_app';
         $config = require __DIR__ . '/../config/telegram.php';

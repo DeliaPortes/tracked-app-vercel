@@ -44,5 +44,7 @@ app.*.map.json
 /android/app/profile
 /android/app/release
 
-# Private Telegram Bot API credentials
+# Private local configuration credentials
 /backend/config/telegram.local.php
+/backend/config/database.local.php
+/android/app/google-services.json

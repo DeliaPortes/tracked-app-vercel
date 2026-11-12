@@ -153,7 +153,7 @@ class _TrackEdWebViewState extends State<TrackEdWebView> {
       final result = await FilePicker.platform.pickFiles(
         type: isImage ? FileType.image : FileType.custom,
         allowedExtensions: isImage ? null : ['csv', 'xls', 'xlsx'],
-        dialogTitle: isImage ? 'Select profile picture' : 'Select file',
+        dialogTitle: isImage ? 'Select image' : 'Select file',
       );
       final path = result == null || result.files.isEmpty
           ? null

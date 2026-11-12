@@ -512,6 +512,7 @@ function openNotifications(){
 
 function notificationTarget(notification){
   const text = `${notification.title} ${notification.body}`.toLowerCase();
+  if(text.includes('teacher') && (text.includes('approval') || text.includes('registration'))) return 'approvals';
   if(text.includes('grade') || text.includes('academic')) return 'grades';
   if(text.includes('message')) return 'messages';
   if(text.includes('news') || text.includes('announcement')) return 'announcements';
@@ -521,7 +522,12 @@ function notificationTarget(notification){
 function openNotification(index){
   const notification = STATE.notifications[index];
   if(!notification) return;
-  notification.read = true;
+  markNotificationsRead();
+  if(typeof api!=='undefined'&&api.hasToken()){
+    api.markNotificationsRead().catch(error=>
+      console.error('Could not mark notifications as read:',error)
+    );
+  }
   updateUnreadBadge();
   document.getElementById('notif-dropdown')?.remove();
   document.removeEventListener('click', hideNotificationDropdown);
@@ -2569,10 +2575,6 @@ function pgMessages(el){
   let searchQ = '';
   let activePartnerId = null;
   let showArchived = false;
-  let lastMessageId = STATE.messages.reduce((max,message)=>{
-    const id=Number(message.id);
-    return Number.isSafeInteger(id)?Math.max(max,id):max;
-  },0);
   let pollInFlight = false;
   let pollErrorReported = false;
 
@@ -2581,12 +2583,16 @@ function pgMessages(el){
       typeof api==='undefined'||!api.hasToken()) return;
     pollInFlight=true;
     try{
-      const rows=await api.getMessagesAfter(lastMessageId);
+      const rows=await api.getMessages();
       const messages=_mapMessages(rows);
       let changed=false;
+      const serverIds=new Set(messages.map(message=>String(message.id)));
+      STATE.messages=STATE.messages.filter(message=>{
+        if(message.isAlert||!Number.isSafeInteger(Number(message.id))||serverIds.has(String(message.id))) return true;
+        changed=true;
+        return false;
+      });
       messages.forEach(message=>{
-        const id=Number(message.id);
-        if(Number.isSafeInteger(id)) lastMessageId=Math.max(lastMessageId,id);
         const existing=STATE.messages.find(item=>String(item.id)===String(message.id));
         if(existing) Object.assign(existing,message);
         else{
@@ -2678,8 +2684,8 @@ function pgMessages(el){
       const q = searchQ.toLowerCase();
       threads = threads.filter(t =>
         t.partnerName.toLowerCase().includes(q) ||
-        t.lastMsg.subject.toLowerCase().includes(q) ||
-        t.lastMsg.body.toLowerCase().includes(q)
+        String(t.lastMsg.subject||'').toLowerCase().includes(q) ||
+        String(t.lastMsg.body||'').toLowerCase().includes(q)
       );
     }
 
@@ -2725,10 +2731,11 @@ function pgMessages(el){
         </div>`
       : alertHtml + threads.map(t => {
           const isMine = t.lastMsg.fromId === u.id;
+          const previewText = t.lastMsg.body || (t.lastMsg.imageUrl ? '📷 Image' : '');
           const preview =
             (isMine ? 'You: ' : '') +
-            t.lastMsg.body.slice(0, 55) +
-            (t.lastMsg.body.length > 55 ? '...' : '');
+            previewText.slice(0, 55) +
+            (previewText.length > 55 ? '...' : '');
 
           const isActive = t.partnerId === activePartnerId;
 
@@ -2847,6 +2854,10 @@ function pgMessages(el){
       const deliveryLabel = m.status === 'sending' ? 'Sending…'
         : m.status === 'failed' ? 'Not sent'
         : isMine ? 'Sent' : '';
+      const imageHtml = m.imageUrl
+        ? `<img class="msg-image" src="${escapeAssignmentText(m.imageUrl)}" alt="Image attachment">`
+        : '';
+      const bodyHtml = escapeAssignmentText(m.body||'').replace(/\n/g, '<br>');
 
       return `
         <div style="display:flex;flex-direction:column;
@@ -2857,9 +2868,9 @@ function pgMessages(el){
             ${!isMine ? `<div class="msg-bubble-avatar">${ini(m.fromName || thread.partnerName)}</div>` : ''}
             <div>
               <div class="msg-bubble ${isMine ? 'outgoing' : 'incoming'}">
-            ${escapeAssignmentText(m.body).replace(/\n/g, '<br>')}
+            ${imageHtml}${bodyHtml ? `<div>${bodyHtml}</div>` : ''}
               </div>
-            <div class="msg-bubble-meta" style="text-align:${isMine ? 'right' : 'left'}">${escapeAssignmentText(m.time || '')}${deliveryLabel ? ` · <span class="msg-delivery-status ${m.status==='failed'?'failed':''}" aria-live="polite">${deliveryLabel}</span>` : ''}${isMine && m.status==='failed' ? ` <button class="msg-retry-btn" onclick="retryOutgoingMessage(${JSON.stringify(m.id)})">Retry</button>` : ''}</div>
+            <div class="msg-bubble-meta" style="text-align:${isMine ? 'right' : 'left'}">${escapeAssignmentText(m.time || '')}${deliveryLabel ? ` · <span class="msg-delivery-status ${m.status==='failed'?'failed':''}" aria-live="polite">${deliveryLabel}</span>` : ''}${isMine && m.status==='failed' ? ` <button class="msg-retry-btn" onclick="retryOutgoingMessage(${JSON.stringify(m.id)})">Retry</button>` : ''}${m.status!=='sending' ? ` <button class="msg-delete-btn" onclick="deleteMessage(${JSON.stringify(m.id)},${JSON.stringify(partnerId)})" aria-label="Delete message" title="Delete message">🗑</button>` : ''}</div>
             </div>
 
           </div>
@@ -2890,14 +2901,24 @@ function pgMessages(el){
         ${chatHTML}
       </div>
       <div class="msg-panel-reply">
-        <label class="sr-only" for="reply-area">Reply to ${thread.partnerName}</label>
-        <textarea id="reply-area" placeholder="Write a reply..."></textarea>
+        <input id="reply-image" type="file" accept="image/*" hidden onchange="showReplyImageName(this)">
+        <button class="btn btn-secondary msg-attach-btn" type="button" onclick="document.getElementById('reply-image').click()" aria-label="Attach an image" title="Attach an image">📷</button>
+        <div class="msg-reply-input">
+          <label class="sr-only" for="reply-area">Reply to ${thread.partnerName}</label>
+          <textarea id="reply-area" placeholder="Write a reply..."></textarea>
+          <span id="reply-image-name" class="msg-image-name" aria-live="polite"></span>
+        </div>
         <button class="btn btn-primary msg-send-btn" type="button" onclick="sendReply('${partnerId}')" aria-label="Send reply">Send</button>
       </div>
     `;
     const chatBody=detail.querySelector('#chat-body');
     chatBody.scrollTop=chatBody.scrollHeight;
     if(focusReply) detail.querySelector('#reply-area').focus();
+
+    window.showReplyImageName = function(input){
+      const label=document.getElementById('reply-image-name');
+      if(label) label.textContent=input.files?.[0]?.name||'';
+    };
 
     window.retryOutgoingMessage = async function(messageId){
       const message=STATE.messages.find(item=>String(item.id)===String(messageId));
@@ -2914,9 +2935,14 @@ function pgMessages(el){
             body:message.body,
             studentId:message.studentId||null,
             thread:message.thread||null,
+            image:message.image||null,
           });
           message.id=result.id;
           message.delivery=result.delivery||'in_app';
+          if(result.image_url){
+            if(message.imageUrl?.startsWith('blob:')) URL.revokeObjectURL(message.imageUrl);
+            message.imageUrl=result.image_url;
+          }
         }
         message.status='sent';
       }catch(error){
@@ -2928,7 +2954,8 @@ function pgMessages(el){
 
     window.sendReply = function(toPartnerId){
       const txt = document.getElementById('reply-area').value.trim();
-      if (!txt) return;
+      const image=document.getElementById('reply-image')?.files?.[0]||null;
+      if (!txt&&!image) return;
       const lastMessage=thread.messages[thread.messages.length-1];
       const toRole=lastMessage.fromId===u.id?lastMessage.toRole:lastMessage.fromRole;
       const studentId=lastMessage.studentId||null;
@@ -2942,6 +2969,8 @@ function pgMessages(el){
         toId: toPartnerId,
         subject:lastMessage.subject||'Message',
         body: txt,
+        image,
+        imageUrl:image?URL.createObjectURL(image):null,
         date: new Date().toISOString().split('T')[0],
         time: new Date().toLocaleTimeString('en-PH', {hour:'2-digit',minute:'2-digit'}),
         read: false,
@@ -2973,9 +3002,16 @@ function pgMessages(el){
   };
 
   window.deleteMessage = function(messageId, partnerId){
-    showConfirm('Delete Message','Permanently delete this message?',()=>{
-      STATE.messages = STATE.messages.filter(message => message.id !== messageId);
+    showConfirm('Delete Message','Permanently delete this message?',async()=>{
+      const message=STATE.messages.find(item=>String(item.id)===String(messageId));
+      if(typeof api!=='undefined'&&api.hasToken()&&Number.isSafeInteger(Number(messageId))){
+        await api.deleteMessage(messageId);
+      }
+      if(message?.imageUrl?.startsWith('blob:')) URL.revokeObjectURL(message.imageUrl);
+      STATE.messages = STATE.messages.filter(message => String(message.id) !== String(messageId));
       toast('Message deleted.');
+      updateUnreadBadge();
+      buildSidebar(u.role);
       openThread(partnerId);
     });
   };
@@ -3055,7 +3091,7 @@ function pgMessages(el){
     window.toggleArchivedView = () => { showArchived = !showArchived; activePartnerId = null; searchQ=''; render(); };
 
     if(window._messagePollTimer) clearInterval(window._messagePollTimer);
-    window._messagePollTimer=setInterval(refreshMessages,1000);
+    window._messagePollTimer=setInterval(refreshMessages,5000);
     setTimeout(renderThreadRows, 0);
   }
 
@@ -3092,6 +3128,7 @@ function openComposeModal(){
       ${u.role!=='parent'?`<div class="fg"><label>Regarding Student (optional)</label><select id="cm-sid">${studentOptions}</select></div>`:''}
       <div class="fg"><label>Subject*</label><input id="cm-sub" placeholder="Message subject"></div>
       <div class="fg"><label>Message*</label><textarea id="cm-body" placeholder="Write your message here..." style="min-height:120px"></textarea></div>
+      <div class="fg"><label>Image (optional)</label><input id="cm-image" type="file" accept="image/*"></div>
     </div>
   </div>
   <div class="modal-footer"><button class="btn btn-secondary" onclick="closeModal()">Cancel</button><button class="btn btn-primary" onclick="sendCompose()">Send Message</button></div>`);
@@ -3102,15 +3139,17 @@ async function sendCompose(){
   const toVal=document.getElementById('cm-to')?.value;
   const sub=document.getElementById('cm-sub')?.value.trim();
   const body=document.getElementById('cm-body')?.value.trim();
+  const image=document.getElementById('cm-image')?.files?.[0]||null;
   const sid=document.getElementById('cm-sid')?.value||null;
   if(!toVal){ toast('Please select a recipient.','error'); return; }
-  if(!sub||!body){ toast('Subject and message are required.','error'); return; }
+  if(!sub||(!body&&!image)){ toast('Subject and a message or image are required.','error'); return; }
   const [toRole,toId]=toVal?toVal.split('|'):['',''];
   const newMsg={
     id:STATE.nextMsgId++,
     fromRole:u.role,fromId:u.id,fromName:u.name,
     toRole:toRole||'teacher',toId:toId||'teacher',
-    subject:sub,body,
+    subject:sub,body,image,
+    imageUrl:image?URL.createObjectURL(image):null,
     date:new Date().toISOString().split('T')[0],
     time:new Date().toLocaleTimeString('en-PH',{hour:'2-digit',minute:'2-digit'}),
     read:false,studentId:sid,thread:null
@@ -3127,9 +3166,13 @@ async function sendCompose(){
     return;
   }
   try{
-    const result=await api.sendMessage({toRole,toId,subject:sub,body,studentId:sid});
+    const result=await api.sendMessage({toRole,toId,subject:sub,body,studentId:sid,image});
     newMsg.id=result.id||newMsg.id;
     newMsg.delivery=result.delivery||'in_app';
+    if(result.image_url){
+      if(newMsg.imageUrl?.startsWith('blob:')) URL.revokeObjectURL(newMsg.imageUrl);
+      newMsg.imageUrl=result.image_url;
+    }
     newMsg.status='sent';
     toast(newMsg.delivery==='telegram_sent'?'Message saved; Telegram notification sent.':newMsg.delivery==='telegram_failed'?'Message saved in TrackEd, but Telegram notification failed.':newMsg.delivery==='telegram_unlinked'?'Message saved in TrackEd; recipient has not linked Telegram.':'Message sent successfully!');
   }catch(error){

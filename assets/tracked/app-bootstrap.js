@@ -106,6 +106,10 @@ window.doRegisterTeacher = async function() {
 
 // ── API-backed logout ────────────────────────────────────────────────────────
 window.doLogout = async function() {
+  if (window._trackedAdminRefreshTimer) {
+    clearInterval(window._trackedAdminRefreshTimer);
+    window._trackedAdminRefreshTimer = null;
+  }
   let logoutError;
   try {
     await api.logout();

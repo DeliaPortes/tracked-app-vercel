@@ -308,8 +308,19 @@ class ApiAcademicRecordsTest extends TestCase
         $pending = DB::table('pending_teachers')->first();
         $this->assertSame('newteacher@example.test', $pending->email);
         $this->assertTrue(password_verify('teacher-password', $pending->password));
+        $this->assertDatabaseHas('notifications', [
+            'title' => 'Teacher approval needed',
+            'role' => 'admin',
+            'is_read' => false,
+        ]);
 
         $admin = $this->makeUser('admin', 'A001', 'admin@example.test');
+        $this->getJson('/api/notifications', $this->auth($admin))
+            ->assertOk()
+            ->assertJsonPath('0.title', 'Teacher approval needed')
+            ->assertJsonPath('0.type', 'high');
+        Auth::forgetGuards();
+
         $this->getJson('/api/pending-teachers', $this->auth($admin))
             ->assertOk()
             ->assertJsonMissingPath('0.password');
@@ -327,6 +338,22 @@ class ApiAcademicRecordsTest extends TestCase
             'id' => $pending->id,
             'status' => 'approved',
         ]);
+
+        Auth::forgetGuards();
+        $this->getJson('/api/pending-teachers', $this->auth($admin))
+            ->assertOk()
+            ->assertJsonMissing(['id' => $pending->id]);
+
+        Auth::forgetGuards();
+        $this->postJson('/api/auth/login', [
+            'email' => 'NEWTEACHER@example.test',
+            'password' => 'teacher-password',
+        ])
+            ->assertOk()
+            ->assertJsonPath('user.role', 'teacher')
+            ->assertJsonPath('user.teacher_id', DB::table('teachers')
+                ->where('email', 'newteacher@example.test')
+                ->value('id'));
 
         Auth::forgetGuards();
         $this->postJson('/api/pending-teachers/'.$pending->id.'/approve', [], $this->auth($admin))

@@ -6,11 +6,15 @@
 function get_db() {
     static $pdo = null;
     if ($pdo === null) {
-        $host = getenv('DB_HOST');
-        $port = getenv('DB_PORT') ?: '3306';
-        $name = getenv('DB_NAME');
-        $user = getenv('DB_USER');
-        $pass = getenv('DB_PASS');
+        $localConfigPath = __DIR__ . '/database.local.php';
+        $localConfig = is_file($localConfigPath) ? require $localConfigPath : [];
+
+        $host = getenv('DB_HOST') ?: ($localConfig['host'] ?? 'localhost');
+        $port = getenv('DB_PORT') ?: ($localConfig['port'] ?? '3306');
+        $name = getenv('DB_NAME') ?: ($localConfig['name'] ?? '');
+        $user = getenv('DB_USER') ?: ($localConfig['user'] ?? '');
+        $pass = getenv('DB_PASS') ?: ($localConfig['pass'] ?? '');
+        $caPem = getenv('DB_SSL_CA') ?: ($localConfig['ssl_ca'] ?? '');
 
         foreach ([
             'DB_HOST' => $host,
@@ -30,9 +34,8 @@ function get_db() {
             PDO::ATTR_EMULATE_PREPARES   => false,
         ];
         $caPath = null;
-        $caPem = getenv('DB_SSL_CA');
 
-        if ($caPem !== false && $caPem !== '') {
+        if ($caPem !== '') {
             if (strpos($caPem, '-----BEGIN CERTIFICATE-----') === false) {
                 error_log('TrackEd DB_SSL_CA must contain a PEM certificate.');
                 json_error('Database TLS configuration is invalid.', 500);

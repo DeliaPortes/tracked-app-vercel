@@ -91,10 +91,9 @@ async function apiFetch(path, options = {}) {
   await _apiReady;
   if (_apiConfigurationError) throw new Error(_apiConfigurationError);
 
-  const headers = {
-    "Accept": "application/json",
-    "Content-Type": "application/json",
-  };
+  const isFormData = typeof FormData !== "undefined" && options.body instanceof FormData;
+  const headers = { "Accept": "application/json" };
+  if (!isFormData) headers["Content-Type"] = "application/json";
   const token = await api.getToken();
   if (token) headers["Authorization"] = `Bearer ${token}`;
 
@@ -107,7 +106,9 @@ async function apiFetch(path, options = {}) {
       ...options,
       signal: controller.signal,
       headers: { ...headers, ...(options.headers || {}) },
-      body: options.body ? JSON.stringify(options.body) : undefined,
+      body: options.body
+        ? isFormData ? options.body : JSON.stringify(options.body)
+        : undefined,
     });
   } catch (error) {
     if (controller.signal.aborted) {
@@ -285,8 +286,17 @@ const api = {
   // ── Messages ──────────────────────────────────────────────────────────────
   getMessages()       { return apiFetch("/messages"); },
   getMessagesAfter(id) { return apiFetch(`/messages?after=${encodeURIComponent(id)}`); },
-  sendMessage(data)   { return apiFetch("/messages", { method:"POST", body: data }); },
+  sendMessage(data) {
+    if (!data.image) return apiFetch("/messages", { method:"POST", body:data });
+    const body = new FormData();
+    Object.entries(data).forEach(([key, value]) => {
+      if (key !== "image" && value !== null && value !== undefined) body.append(key, value);
+    });
+    body.append("image", data.image);
+    return apiFetch("/messages", { method:"POST", body });
+  },
   markRead(id)        { return apiFetch(`/messages/${id}/read`, { method:"PATCH" }); },
+  deleteMessage(id)   { return apiFetch(`/messages/${id}`, { method:"DELETE" }); },
 
   // ── Announcements ─────────────────────────────────────────────────────────
   getAnnouncements()      { return apiFetch("/announcements"); },
@@ -427,7 +437,8 @@ function _mapMessages(rows) {
     toRole:   m.toRole   || m.to_role,
     toId:     m.toId     || m.to_id,
     subject:  m.subject,
-    body:     m.body,
+    body:     m.body || "",
+    imageUrl: m.imageUrl || m.image_url || null,
     date:     m.date,
     time:     m.time,
     read:     m.read,
@@ -781,14 +792,16 @@ function patchScriptWithAPI() {
     const toVal  = document.getElementById("cm-to")?.value;
     const sub    = document.getElementById("cm-sub")?.value.trim();
     const body   = document.getElementById("cm-body")?.value.trim();
+    const image  = document.getElementById("cm-image")?.files?.[0] || null;
     const sid    = document.getElementById("cm-sid")?.value || null;
     if (!toVal)       { toast("Please select a recipient.", "error"); return; }
-    if (!sub || !body){ toast("Subject and message are required.", "error"); return; }
+    if (!sub || (!body && !image)){ toast("Subject and a message or image are required.", "error"); return; }
     const [toRole, toId] = toVal.split("|");
     const newMessage = {
       id:`pending-${Date.now()}`,
       fromRole:u.role,fromId:u.id,fromName:u.name,toRole,toId,
-      subject:sub,body,date:new Date().toISOString().split("T")[0],
+      subject:sub,body,image,imageUrl:image?URL.createObjectURL(image):null,
+      date:new Date().toISOString().split("T")[0],
       time:new Date().toLocaleTimeString("en-PH",{hour:"2-digit",minute:"2-digit"}),
       read:false,studentId:sid,thread:null,status:"sending",
     };
@@ -829,6 +842,43 @@ function patchScriptWithAPI() {
       toast("Profile updated (local).");
     }
   };
+
+  if (window._trackedAdminRefreshTimer) clearInterval(window._trackedAdminRefreshTimer);
+  if (STATE.currentUser?.role === "admin") {
+    let refreshErrorReported = false;
+    const refreshAdminData = async () => {
+      if (document.visibilityState === "hidden") return;
+      try {
+        const [notifications, pendingTeachers] = await Promise.all([
+          api.getNotifications(),
+          api.getPendingTeachers(),
+        ]);
+        const previousPending = (STATE.pendingTeachers || [])
+          .filter(teacher => teacher.status === "pending")
+          .map(teacher => String(teacher.id)).sort().join("|");
+        STATE.notifications = _mapNotifications(notifications);
+        STATE.pendingTeachers = pendingTeachers.map(teacher => ({
+          id: teacher.id, name: teacher.name, email: teacher.email, phone: teacher.phone,
+          grade: teacher.grade, section: teacher.section,
+          appliedDate: teacher.applied_date, status: teacher.status,
+        }));
+        const currentPending = STATE.pendingTeachers
+          .map(teacher => String(teacher.id)).sort().join("|");
+        updateUnreadBadge();
+        refreshErrorReported = false;
+        if (previousPending !== currentPending && STATE.activeNav === "approvals") {
+          nav("approvals");
+        }
+      } catch (error) {
+        if (!refreshErrorReported) {
+          console.error("[TrackEd] Could not refresh admin notifications:", error);
+          refreshErrorReported = true;
+        }
+      }
+    };
+    refreshAdminData();
+    window._trackedAdminRefreshTimer = setInterval(refreshAdminData, 15000);
+  }
 
   console.log("[TrackEd] API patches applied ✓");
 }

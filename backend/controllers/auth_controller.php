@@ -8,12 +8,12 @@ function handle_login() {
     if ($_SERVER['REQUEST_METHOD'] !== 'POST') json_error('Method not allowed.', 405);
 
     $body = get_json_body();
-    $email = trim($body['email'] ?? '');
-    $password = trim($body['password'] ?? '');
+    $email = strtolower(trim($body['email'] ?? ''));
+    $password = $body['password'] ?? '';
     if (!$email || !$password) json_error('Email and password are required.');
 
     $pdo = get_db();
-    $stmt = $pdo->prepare('SELECT * FROM users WHERE email = ?');
+    $stmt = $pdo->prepare('SELECT * FROM users WHERE LOWER(email) = ?');
     $stmt->execute([$email]);
     $user = $stmt->fetch();
 
