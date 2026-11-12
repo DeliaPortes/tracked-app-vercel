@@ -436,6 +436,19 @@ class ApiCommunicationAndDashboardTest extends TestCase
         Auth::forgetGuards();
 
         $this->putJson('/api/grade-descriptions', [
+            'quarter' => 'Q2',
+            'descriptions' => ['S001' => null],
+        ], $teacherHeaders)
+            ->assertOk()
+            ->assertExactJson(['message' => 'Grade descriptions saved.']);
+        Auth::forgetGuards();
+
+        $this->assertDatabaseMissing('grade_descriptions', [
+            'student_id' => 'S001',
+            'quarter' => 'Q2',
+        ]);
+
+        $this->putJson('/api/grade-descriptions', [
             'quarter' => 'Q3',
             'descriptions' => ['S002' => 'Other class observation.'],
         ], $teacherHeaders)->assertForbidden();
@@ -450,8 +463,7 @@ class ApiCommunicationAndDashboardTest extends TestCase
         $parent = $this->makeUser('parent', 'P001', 'parent@example.test');
         $this->getJson('/api/grade-descriptions', $this->auth($parent))
             ->assertOk()
-            ->assertJsonCount(1)
-            ->assertJsonPath('0.description', 'Participates actively in class.');
+            ->assertJsonCount(0);
     }
 
     public function test_notifications_filter_by_role_and_mark_role_visible_records_read(): void

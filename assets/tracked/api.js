@@ -591,17 +591,6 @@ function patchScriptWithAPI() {
     });
   };
 
-  // ── Grades save ───────────────────────────────────────────────────────────
-  window._orig_saveGrades = window.saveGrades;
-  window.saveGrades = async function() {
-    try {
-      await api.bulkUpdateGrades(STATE.grades);
-      if (typeof window._orig_saveGrades === "function") window._orig_saveGrades();
-    } catch(e) {
-      toast(e.message || "Grades could not be saved. Check your connection and try again.", "error");
-    }
-  };
-
   // ── Attendance save ───────────────────────────────────────────────────────
   window._orig_saveAttendance = window.saveAttendance;
   // Patched inline in pgAttendance since it uses a closure — API call added there

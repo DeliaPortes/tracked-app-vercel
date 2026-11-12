@@ -27,11 +27,12 @@ class GradeDescriptionController extends Controller
         $data = $request->validate([
             'quarter' => ['required', Rule::in(['Q1', 'Q2', 'Q3', 'Final'])],
             'descriptions' => ['required', 'array', 'min:1'],
-            'descriptions.*' => ['present', 'string', 'max:2000'],
+            'descriptions.*' => ['nullable', 'string', 'max:2000'],
         ]);
 
         DB::transaction(function () use ($data, $request, $students): void {
             foreach ($data['descriptions'] as $studentId => $description) {
+                $description ??= '';
                 abort_unless(
                     $students->canAccess($request->user(), (string) $studentId),
                     403,
