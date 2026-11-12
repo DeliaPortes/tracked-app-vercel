@@ -9,6 +9,7 @@
 window.doLogin = async function() {
   const email    = document.getElementById("l-email").value.trim();
   const password = document.getElementById("l-pass").value.trim();
+  const remember = document.getElementById("remember-me")?.checked === true;
   if (!email || !password) { toast("Email and password are required.", "error"); return; }
 
   const btn = document.querySelector(".login-cta");
@@ -23,7 +24,7 @@ window.doLogin = async function() {
 
   try {
     // ── Try the backend API first ──────────────────────────────────────────
-    const data = await api.login(email, password);
+    const data = await api.login(email, password, remember);
     user = data.user;
 
     // Map API user fields → STATE.currentUser shape expected by script.js
@@ -66,6 +67,13 @@ window.doLogin = async function() {
     STATE.currentUser = user;
   }
 
+  try {
+    if (remember) localStorage.setItem("sg_remembered_email", email);
+    else localStorage.removeItem("sg_remembered_email");
+  } catch (error) {
+    console.warn("[TrackEd] Could not save Remember Me preference:", error);
+  }
+
   if (btn) {
     btn.textContent = idleLabel;
     btn.disabled = false;
@@ -91,7 +99,11 @@ window.doLogin = async function() {
 };
 
 function lockAppOffline() {
-  api.logout();
+  let hasRememberedToken = false;
+  try { hasRememberedToken = Boolean(localStorage.getItem("sg_token")); } catch (error) {
+    console.warn("[TrackEd] Could not check the saved sign-in session:", error);
+  }
+  if (!hasRememberedToken) api.logout();
   STATE.currentUser = null;
   document.body.classList.remove("online-ready");
   document.getElementById("app").style.display = "none";
@@ -151,8 +163,13 @@ window.doLogout = function() {
   closeAllModals();
   document.getElementById("app").style.display = "none";
   document.getElementById("login-page").style.display = "grid";
-  document.getElementById("l-email").value = "";
+  let rememberedEmail = "";
+  try { rememberedEmail = localStorage.getItem("sg_remembered_email") || ""; } catch (error) {
+    console.warn("[TrackEd] Could not load remembered email:", error);
+  }
+  document.getElementById("l-email").value = rememberedEmail;
   document.getElementById("l-pass").value  = "";
+  document.getElementById("remember-me").checked = Boolean(rememberedEmail);
 };
 
 // ── API-backed forgot password ────────────────────────────────────────────────

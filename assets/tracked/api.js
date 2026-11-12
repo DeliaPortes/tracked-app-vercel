@@ -13,7 +13,18 @@ window.setTrackEdApiBaseUrl = function(value) {
   window.TRACKED_API_BASE_URL = API_BASE;
 };
 
-let _token = sessionStorage.getItem("sg_token") || null;
+let _token = null;
+try {
+  const savedToken = localStorage.getItem("sg_token");
+  const sessionToken = sessionStorage.getItem("sg_token");
+  _token = savedToken || sessionToken || null;
+  if (!savedToken && sessionToken && localStorage.getItem("sg_remembered_email")) {
+    localStorage.setItem("sg_token", sessionToken);
+    sessionStorage.removeItem("sg_token");
+  }
+} catch (error) {
+  console.warn("[TrackEd] Could not restore the saved sign-in session:", error);
+}
 
 // ── Core fetch wrapper ──────────────────────────────────────────────────────
 
@@ -84,17 +95,36 @@ async function checkApiAvailability() {
 
 const api = {
   // ── Token ─────────────────────────────────────────────────────────────────
-  setToken(t) {
+  setToken(t, remember = false) {
     _token = t;
-    if (t) sessionStorage.setItem("sg_token", t);
-    else    sessionStorage.removeItem("sg_token");
+    try {
+      if (t && remember) {
+        localStorage.setItem("sg_token", t);
+        sessionStorage.removeItem("sg_token");
+      } else if (t) {
+        localStorage.removeItem("sg_token");
+        sessionStorage.setItem("sg_token", t);
+      } else {
+        localStorage.removeItem("sg_token");
+        sessionStorage.removeItem("sg_token");
+      }
+    } catch (error) {
+      console.warn("[TrackEd] Could not update the saved sign-in session:", error);
+      if (t) {
+        try {
+          sessionStorage.setItem("sg_token", t);
+        } catch (sessionError) {
+          console.warn("[TrackEd] Could not save the temporary sign-in session:", sessionError);
+        }
+      }
+    }
   },
   getToken() { return _token; },
 
   // ── Auth ──────────────────────────────────────────────────────────────────
-  async login(email, password) {
+  async login(email, password, remember = false) {
     const data = await apiFetch("/auth/login", { method: "POST", body: { email, password } });
-    api.setToken(data.token);
+    api.setToken(data.token, remember);
     return data; // { token, user }
   },
   logout() { api.setToken(null); },

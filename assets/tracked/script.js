@@ -2427,6 +2427,34 @@ function pgMessages(el){
     '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;',
   }[character]));
 
+  function getImageUrl(message){
+    const imageUrl = message.imageUrl
+      || (message.attachmentUrl && /^image\//i.test(message.attachmentMimeType || '') ? message.attachmentUrl : null);
+    if(imageUrl) return imageUrl;
+
+    const body = String(message.body || '').trim();
+    const url = body.match(/https?:\/\/[^\s<>"']+/i)?.[0]?.replace(/[),.;!?]+$/, '');
+    if(!url) return null;
+    try {
+      const path = new URL(url).pathname;
+      return /\.(?:jpe?g|png|gif|webp)$/i.test(path)
+        || /\/messages\/\d+\/image$/i.test(path)
+        ? url
+        : null;
+    } catch(e) {
+      return null;
+    }
+  }
+
+  function getMessageBody(message, imageUrl){
+    const body = String(message.body || '');
+    if(!imageUrl) return body;
+    const bodyUrl = body.match(/https?:\/\/[^\s<>"']+/i)?.[0];
+    return bodyUrl && bodyUrl.replace(/[),.;!?]+$/, '') === imageUrl
+      ? body.replace(bodyUrl, '').trim()
+      : body;
+  }
+
   function getThreads(){
     const all = STATE.messages.filter(m =>
       !m.isAlert &&
@@ -2529,7 +2557,8 @@ function pgMessages(el){
         </div>`
       : alertHtml + threads.map(t => {
           const isMine = t.lastMsg.fromId === u.id;
-          const lastBody = t.lastMsg.body || (t.lastMsg.attachmentName ? `📎 ${t.lastMsg.attachmentName}` : '📷 Image');
+          const lastBody = getMessageBody(t.lastMsg, getImageUrl(t.lastMsg))
+            || (getImageUrl(t.lastMsg) ? '📷 Image' : t.lastMsg.attachmentName ? `📎 ${t.lastMsg.attachmentName}` : '');
           const preview =
             (isMine ? 'You: ' : '') +
             lastBody.slice(0, 55) +
@@ -2639,10 +2668,10 @@ function pgMessages(el){
 
     const chatHTML = thread.messages.map((m, index) => {
       const isMine = m.fromId === u.id;
-      const bodyHtml = escapeMessageHtml(m.body).replace(/\n/g, '<br>');
-      const imageUrl = m.imageUrl || (m.attachmentUrl && /^image\//i.test(m.attachmentMimeType || '') ? m.attachmentUrl : null);
+      const imageUrl = getImageUrl(m);
+      const bodyHtml = escapeMessageHtml(getMessageBody(m, imageUrl)).replace(/\n/g, '<br>');
       const attachmentHtml = imageUrl
-        ? `<a class="msg-attachment-image" href="${escapeMessageHtml(m.attachmentUrl || imageUrl)}" target="_blank" rel="noopener"><img src="${escapeMessageHtml(imageUrl)}" alt="Image attachment" loading="lazy"></a>`
+        ? `<div class="msg-attachment-image"><img src="${escapeMessageHtml(imageUrl)}" alt="Image attachment" loading="lazy" decoding="async"></div>`
         : m.attachmentUrl
           ? `<a class="msg-attachment-file" href="${escapeMessageHtml(m.attachmentUrl)}" target="_blank" rel="noopener" download="${escapeMessageHtml(m.attachmentName || 'message-attachment')}">📎 ${escapeMessageHtml(m.attachmentName || 'Download attachment')}</a>`
           : '';
