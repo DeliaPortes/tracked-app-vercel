@@ -12,6 +12,8 @@ fi
 if [ "${1:-}" = "apache2-foreground" ]; then
     php artisan migrate --force \
         --path=database/migrations/2026_11_03_000000_create_password_reset_verification_codes.php
+    php artisan migrate --force \
+        --path=database/migrations/2026_11_12_000003_add_grade_remarks.php
 fi
 
 if [ -n "${TRACKED_INITIAL_ADMIN_NAME:-}" ] \
