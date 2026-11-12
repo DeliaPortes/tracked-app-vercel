@@ -300,8 +300,19 @@ class ApiAcademicRecordsTest extends TestCase
         $pending = DB::table('pending_teachers')->first();
         $this->assertSame('newteacher@example.test', $pending->email);
         $this->assertTrue(password_verify('teacher-password', $pending->password));
+        $this->assertDatabaseHas('notifications', [
+            'title' => 'Teacher approval needed',
+            'role' => 'admin',
+            'is_read' => false,
+        ]);
 
         $admin = $this->makeUser('admin', 'A001', 'admin@example.test');
+        $this->getJson('/api/notifications', $this->auth($admin))
+            ->assertOk()
+            ->assertJsonPath('0.title', 'Teacher approval needed')
+            ->assertJsonPath('0.type', 'high');
+        Auth::forgetGuards();
+
         $this->getJson('/api/pending-teachers', $this->auth($admin))
             ->assertOk()
             ->assertJsonMissingPath('0.password');

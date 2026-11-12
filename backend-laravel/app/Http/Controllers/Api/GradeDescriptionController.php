@@ -25,7 +25,7 @@ class GradeDescriptionController extends Controller
     public function bulkUpdate(Request $request, StudentAccess $students): JsonResponse
     {
         $data = $request->validate([
-            'quarter' => ['required', Rule::in(['Q1', 'Q2', 'Q3'])],
+            'quarter' => ['required', Rule::in(['Q1', 'Q2', 'Q3', 'Final'])],
             'descriptions' => ['required', 'array', 'min:1'],
             'descriptions.*' => ['present', 'string', 'max:2000'],
         ]);

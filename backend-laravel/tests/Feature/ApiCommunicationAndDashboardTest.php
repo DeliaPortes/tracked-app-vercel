@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Tests\TestCase;
@@ -83,6 +84,66 @@ class ApiCommunicationAndDashboardTest extends TestCase
 
         $this->patchJson('/api/messages/'.$messageId.'/read', [], $this->auth($otherParent))
             ->assertForbidden();
+    }
+
+    public function test_messages_can_include_an_image_and_delete_one_message(): void
+    {
+        $this->seedSchool();
+        $this->seedStudent('S001', 'T001', 'P001', 'Grade 1', 'Sampaguita');
+        $teacher = $this->makeUser('teacher', 'T001', 'teacher@example.test');
+        $parent = $this->makeUser('parent', 'P001', 'parent@example.test');
+        $otherTeacher = $this->makeUser('teacher', 'T002', 'otherteacher@example.test');
+        $image = UploadedFile::fake()->image('class-photo.png');
+
+        $sent = $this->post('/api/messages', [
+            'toRole' => 'parent',
+            'toId' => 'P001',
+            'subject' => 'Class photo',
+            'image' => $image,
+            'studentId' => 'S001',
+        ], $this->auth($teacher))
+            ->assertCreated()
+            ->assertJsonPath('message', 'Message sent.')
+            ->assertJsonStructure(['image_url']);
+        Auth::forgetGuards();
+
+        $imageId = $sent->json('id');
+        $message = DB::table('messages')->where('id', $imageId)->first();
+        $this->assertSame(base64_encode($image->get()), $message->image_data);
+        $this->assertSame('image/png', $message->image_mime_type);
+        $this->get('/api/messages/'.$imageId.'/image')->assertForbidden();
+        $this->get($sent->json('image_url'))
+            ->assertOk()
+            ->assertHeader('Content-Type', 'image/png')
+            ->assertContent($image->get());
+        $this->getJson('/api/messages', $this->auth($parent))
+            ->assertOk()
+            ->assertJsonStructure(['0' => ['image_url']])
+            ->assertJsonMissingPath('0.image_data');
+        Auth::forgetGuards();
+
+        $textMessage = $this->postJson('/api/messages', [
+            'toRole' => 'parent',
+            'toId' => 'P001',
+            'subject' => 'Reminder',
+            'body' => 'Bring your notebook.',
+            'studentId' => 'S001',
+        ], $this->auth($teacher))->assertCreated();
+        Auth::forgetGuards();
+
+        $this->deleteJson('/api/messages/'.$imageId, [], $this->auth($otherTeacher))
+            ->assertForbidden();
+        Auth::forgetGuards();
+        $this->deleteJson('/api/messages/'.$imageId, [], $this->auth($teacher))
+            ->assertOk()
+            ->assertExactJson(['message' => 'Message deleted.']);
+        Auth::forgetGuards();
+
+        $this->getJson('/api/messages', $this->auth($parent))
+            ->assertOk()
+            ->assertJsonCount(1)
+            ->assertJsonPath('0.id', $textMessage->json('id'))
+            ->assertJsonPath('0.body', 'Bring your notebook.');
     }
 
     public function test_announcements_are_audience_scoped_and_teacher_managed_by_author(): void
