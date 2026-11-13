@@ -81,11 +81,35 @@ class _TrackEdWebViewState extends State<TrackEdWebView> {
         final isImage = params.acceptTypes.any(
           (type) => type.startsWith('image/'),
         );
+        final hasExplicitExtensions = params.acceptTypes.any(
+          (type) => type.startsWith('.'),
+        );
+        final imageOnly =
+            isImage &&
+            !hasExplicitExtensions &&
+            params.acceptTypes.every((type) => type.startsWith('image/'));
         try {
           final files = await FilePicker.pickFiles(
-            type: isImage ? FileType.image : FileType.custom,
-            allowedExtensions: isImage ? null : ['csv', 'xls', 'xlsx'],
-            dialogTitle: isImage ? 'Select profile picture' : 'Select file',
+            type: imageOnly ? FileType.image : FileType.custom,
+            allowedExtensions: imageOnly
+                ? null
+                : [
+                    'csv',
+                    'doc',
+                    'docx',
+                    'gif',
+                    'jpeg',
+                    'jpg',
+                    'pdf',
+                    'png',
+                    'ppt',
+                    'pptx',
+                    'txt',
+                    'xls',
+                    'xlsx',
+                    'webp',
+                  ],
+            dialogTitle: imageOnly ? 'Select profile picture' : 'Select file',
           );
           final path = files.isEmpty ? null : files.first.path;
           return path == null ? <String>[] : [Uri.file(path).toString()];

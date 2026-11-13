@@ -13,7 +13,7 @@ function handle_dashboard() {
         $stmt->execute([$user['linked_id']]);
         $studentCount = (int) $stmt->fetch()['c'];
 
-        $stmt = $pdo->prepare('SELECT AVG((q1+q2+q3+q4)/4) avg_score FROM grades g JOIN students s ON s.id=g.student_id WHERE s.teacher_id = ?');
+        $stmt = $pdo->prepare('SELECT AVG((q1+q2+q3)/3) avg_score FROM grades g JOIN students s ON s.id=g.student_id WHERE s.teacher_id = ?');
         $stmt->execute([$user['linked_id']]);
         $classAvg = round((float) ($stmt->fetch()['avg_score'] ?? 0));
 
@@ -35,8 +35,8 @@ function handle_dashboard() {
     // admin / school-wide
     $totalStudents  = (int) $pdo->query("SELECT COUNT(*) c FROM students WHERE status='active'")->fetch()['c'];
     $totalTeachers  = (int) $pdo->query('SELECT COUNT(*) c FROM teachers')->fetch()['c'];
-    $schoolAvg      = round((float) ($pdo->query('SELECT AVG((q1+q2+q3+q4)/4) a FROM grades')->fetch()['a'] ?? 0));
-    $outstanding    = (int) $pdo->query('SELECT COUNT(*) c FROM (SELECT student_id, AVG((q1+q2+q3+q4)/4) a FROM grades GROUP BY student_id HAVING a >= 90) t')->fetch()['c'];
+    $schoolAvg      = round((float) ($pdo->query('SELECT AVG((q1+q2+q3)/3) a FROM grades')->fetch()['a'] ?? 0));
+    $outstanding    = (int) $pdo->query('SELECT COUNT(*) c FROM (SELECT student_id, AVG((q1+q2+q3)/3) a FROM grades GROUP BY student_id HAVING a >= 90) t')->fetch()['c'];
 
     json_response([
         'totalStudents' => $totalStudents, 'totalTeachers' => $totalTeachers,

@@ -9,6 +9,7 @@
 window.doLogin = async function() {
   const email    = document.getElementById("l-email").value.trim();
   const password = document.getElementById("l-pass").value.trim();
+  const remember = document.getElementById("remember-me")?.checked === true;
   if (!email || !password) { toast("Email and password are required.", "error"); return; }
 
   const btn = document.querySelector(".login-cta");
@@ -18,7 +19,7 @@ window.doLogin = async function() {
 
   try {
     // ── Try the backend API first ──────────────────────────────────────────
-    const data = await api.login(email, password);
+    const data = await api.login(email, password, remember);
     user = data.user;
 
     // Map API user fields → STATE.currentUser shape expected by script.js
@@ -39,6 +40,13 @@ window.doLogin = async function() {
       candidate.email === email && candidate.password === password
     );
     if (!localUser) {
+      try {
+        if (remember) localStorage.setItem("sg_remembered_email", email);
+        else localStorage.removeItem("sg_remembered_email");
+      } catch (error) {
+        console.warn("[TrackEd] Could not update remembered email:", error);
+      }
+
       if (btn) { btn.textContent = "Sign In to TrackEd"; btn.disabled = false; }
       toast(apiErr.message || "TrackEd is currently unavailable.", "error");
       return;
@@ -74,7 +82,6 @@ window.doLogin = async function() {
 };
 
 function lockAppOffline() {
-  api.logout();
   STATE.currentUser = null;
   document.body.classList.remove("online-ready");
   document.getElementById("app").style.display = "none";
@@ -97,8 +104,7 @@ async function checkOnlineAccess() {
 
 window.checkOnlineAccess = checkOnlineAccess;
 window.addEventListener("offline", lockAppOffline);
-window.addEventListener("online", checkOnlineAccess);
-checkOnlineAccess();
+window.addEventListener("online", restoreSavedSession);
 setInterval(async () => {
   if (document.getElementById("app").style.display === "flex" && navigator.onLine === false) {
     lockAppOffline();
@@ -170,13 +176,15 @@ window.submitForgotPassword = async function() {
   }
 };
 
-// ── Auto-login if a valid token exists ───────────────────────────────────────
-(async function autoLogin() {
-  if (!await checkOnlineAccess()) return;
-  const token = api.getToken();
-  if (!token) return;
+// ── Restore a saved session when the app opens or reconnects ────────────────
+let restoringSession = false;
+async function restoreSavedSession() {
+  if (restoringSession) return;
+  restoringSession = true;
 
   try {
+    if (!await checkOnlineAccess() || !api.getToken()) return;
+
     const user = await api.getMe();
     user.childId  = user.child_id || user.childId || null;
     user.teacherId = user.teacher_id || user.teacherId || null;
@@ -198,10 +206,13 @@ window.submitForgotPassword = async function() {
     nav("dashboard");
     console.log("[TrackEd] Auto-login from saved token ✓");
   } catch (e) {
-    console.warn("[TrackEd] Saved token invalid, clearing:", e.message);
-    api.logout();
+    console.warn("[TrackEd] Could not restore the saved session:", e.message);
+    if (e.status === 401) api.logout();
+  } finally {
+    restoringSession = false;
   }
-})();
+}
+restoreSavedSession();
 
 const originalApproveTeacher = window.approveTeacher;
 window.approveTeacher = async function(id) {
@@ -209,7 +220,12 @@ window.approveTeacher = async function(id) {
     const result = await api.approveTeacher(id);
     const pending = STATE.pendingTeachers?.find(t => t.id === id);
     if (pending) pending.status = "approved";
+    if (result.teacher) {
+      const teacher = _mapTeachers([result.teacher])[0];
+      if (!STATE.teachers.some(item => item.id === teacher.id)) STATE.teachers.push(teacher);
+    }
     toast(result.message || "Teacher approved.");
+    buildSidebar("admin");
     nav("approvals");
   } catch (err) {
     toast(err.message || "Approval failed.", "error");
@@ -224,6 +240,7 @@ window.rejectTeacher = function(id, name) {
       const pending = STATE.pendingTeachers?.find(t => t.id === id);
       if (pending) pending.status = "rejected";
       toast(result.message || "Application rejected.", "error");
+      buildSidebar("admin");
       nav("approvals");
     } catch (err) {
       toast(err.message || "Rejection failed.", "error");

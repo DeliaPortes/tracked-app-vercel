@@ -6,59 +6,105 @@
 
 const API_BASE = "https://tracked-app-api.vercel.app/api";
 
-let _token = sessionStorage.getItem("sg_token") || null;
+let _token = null;
+try {
+  _token = localStorage.getItem("sg_token") || sessionStorage.getItem("sg_token") || null;
+} catch (error) {
+  console.warn("[TrackEd] Persistent session storage is unavailable:", error);
+  try {
+    _token = sessionStorage.getItem("sg_token") || null;
+  } catch (sessionError) {
+    console.error("[TrackEd] Session storage is unavailable:", sessionError);
+  }
+}
+let _clickedActionButton = null;
+
+document.addEventListener("click", event => {
+  _clickedActionButton = event.target.closest("button");
+  const clickedButton = _clickedActionButton;
+  setTimeout(() => {
+    if (_clickedActionButton === clickedButton) _clickedActionButton = null;
+  }, 0);
+}, true);
+
+function beginActionLoading(path, method) {
+  if (path === "/auth/login") return () => {};
+  const button = _clickedActionButton;
+  if (!button || !button.isConnected || button.disabled) return () => {};
+  const originalHtml = button.innerHTML;
+  const wasDisabled = button.disabled;
+  const label = method === "DELETE" ? "Deleting…" : path.includes("/messages") && method === "POST" ? "Sending…" : "Saving…";
+  button.disabled = true;
+  button.setAttribute("aria-busy", "true");
+  button.innerHTML = `<span class="action-spinner" aria-hidden="true"></span>${label}`;
+  return () => {
+    if (!button.isConnected) return;
+    button.innerHTML = originalHtml;
+    button.disabled = wasDisabled;
+    button.removeAttribute("aria-busy");
+  };
+}
 
 // ── Core fetch wrapper ──────────────────────────────────────────────────────
 
 async function apiFetch(path, options = {}) {
-  const headers = { "Content-Type": "application/json" };
+  const method = (options.method || "GET").toUpperCase();
+  const isFormData = typeof FormData !== "undefined" && options.body instanceof FormData;
+  const headers = isFormData ? {} : { "Content-Type": "application/json" };
   if (_token) headers["Authorization"] = `Bearer ${_token}`;
 
-  let resp;
+  const finishLoading = method === "GET" ? () => {} : beginActionLoading(path, method);
 
   try {
-    resp = await fetch(`${API_BASE}${path}`, {
-      ...options,
-      headers: { ...headers, ...(options.headers || {}) },
-      body: options.body ? JSON.stringify(options.body) : undefined,
-    });
-  } catch (error) {
-    console.error("TrackEd API network/CORS failure:", {
-      url: `${API_BASE}${path}`,
-      message: error?.message || String(error),
-    });
-    throw new Error(
-      "Cannot reach the TrackEd API. Check the connection, WebView CORS restrictions, or hosting security challenge."
-    );
+    let resp;
+    try {
+      resp = await fetch(`${API_BASE}${path}`, {
+        ...options,
+        headers: { ...headers, ...(options.headers || {}) },
+        body: options.body ? (isFormData ? options.body : JSON.stringify(options.body)) : undefined,
+      });
+    } catch (error) {
+      console.error("TrackEd API network/CORS failure:", {
+        url: `${API_BASE}${path}`,
+        message: error?.message || String(error),
+      });
+      throw new Error(
+        "Cannot reach the TrackEd API. Check the connection, WebView CORS restrictions, or hosting security challenge."
+      );
+    }
+
+    const contentType = resp.headers.get("content-type") || "";
+    const text = await resp.text();
+
+    if (!contentType.includes("application/json")) {
+      console.error("TrackEd API returned non-JSON:", {
+        url: `${API_BASE}${path}`,
+        status: resp.status,
+        contentType,
+        responsePreview: text.slice(0, 250),
+      });
+      const error = new Error(`TrackEd API returned an unexpected response (HTTP ${resp.status}).`);
+      error.status = resp.status;
+      throw error;
+    }
+
+    let data;
+    try {
+      data = JSON.parse(text);
+    } catch {
+      throw new Error("TrackEd API returned invalid JSON.");
+    }
+
+    if (!resp.ok) {
+      const error = new Error(data.error || `API request failed (HTTP ${resp.status}).`);
+      error.status = resp.status;
+      throw error;
+    }
+
+    return data;
+  } finally {
+    finishLoading();
   }
-
-  const contentType = resp.headers.get("content-type") || "";
-  const text = await resp.text();
-
-  if (!contentType.includes("application/json")) {
-    console.error("TrackEd API returned non-JSON:", {
-      url: `${API_BASE}${path}`,
-      status: resp.status,
-      contentType,
-      responsePreview: text.slice(0, 250),
-    });
-    throw new Error(
-      `TrackEd API returned an unexpected response (HTTP ${resp.status}).`
-    );
-  }
-
-  let data;
-  try {
-    data = JSON.parse(text);
-  } catch {
-    throw new Error("TrackEd API returned invalid JSON.");
-  }
-
-  if (!resp.ok) {
-    throw new Error(data.error || `API request failed (HTTP ${resp.status}).`);
-  }
-
-  return data;
 }
 
 async function checkApiAvailability() {
@@ -76,17 +122,44 @@ async function checkApiAvailability() {
 
 const api = {
   // ── Token ─────────────────────────────────────────────────────────────────
-  setToken(t) {
+  setToken(t, remember = false) {
     _token = t;
-    if (t) sessionStorage.setItem("sg_token", t);
-    else    sessionStorage.removeItem("sg_token");
+    if (!t) {
+      try { localStorage.removeItem("sg_token"); }
+      catch (error) { console.error("[TrackEd] Could not clear remembered session:", error); }
+      try { sessionStorage.removeItem("sg_token"); }
+      catch (error) { console.error("[TrackEd] Could not clear session token:", error); }
+      return;
+    }
+
+    if (remember) {
+      try {
+        localStorage.setItem("sg_token", t);
+        sessionStorage.removeItem("sg_token");
+        return;
+      } catch (error) {
+        console.error("[TrackEd] Could not save remembered session:", error);
+        toast("Remember Me could not be saved. This session may end when the app closes.", "error");
+      }
+    }
+
+    try {
+      sessionStorage.setItem("sg_token", t);
+    } catch (error) {
+      console.error("[TrackEd] Could not save session token:", error);
+    }
+    try {
+      localStorage.removeItem("sg_token");
+    } catch (error) {
+      console.error("[TrackEd] Could not clear remembered session:", error);
+    }
   },
   getToken() { return _token; },
 
   // ── Auth ──────────────────────────────────────────────────────────────────
-  async login(email, password) {
+  async login(email, password, remember = false) {
     const data = await apiFetch("/auth/login", { method: "POST", body: { email, password } });
-    api.setToken(data.token);
+    api.setToken(data.token, remember);
     return data; // { token, user }
   },
   logout() { api.setToken(null); },
@@ -136,7 +209,7 @@ const api = {
   // ── Grades ────────────────────────────────────────────────────────────────
   getGrades()                  { return apiFetch("/grades"); },
   updateGrade(sid,sub,scores)  { return apiFetch(`/grades/${sid}/${sub}`, { method:"PUT", body:{q1:scores[0],q2:scores[1],q3:scores[2],q4:scores[3]} }); },
-  bulkUpdateGrades(data)       { return apiFetch("/grades/bulk", { method:"PUT", body: data }); },
+  bulkUpdateGrades(grades, observations) { return apiFetch("/grades/bulk", { method:"PUT", body: { grades, observations } }); },
 
   // ── Attendance ────────────────────────────────────────────────────────────
   getAttendance()          { return apiFetch("/attendance"); },
@@ -146,6 +219,21 @@ const api = {
   getMessages()       { return apiFetch("/messages"); },
   sendMessage(data)   { return apiFetch("/messages", { method:"POST", body: data }); },
   markRead(id)        { return apiFetch(`/messages/${id}/read`, { method:"PATCH" }); },
+  getMessageRecipients() { return apiFetch("/messages/recipients"); },
+  updateMessage(id, body) { return apiFetch(`/messages/${id}`, { method:"PATCH", body:{ body } }); },
+  deleteMessage(id) { return apiFetch(`/messages/${id}`, { method:"DELETE" }); },
+  async downloadMessageAttachment(id, fallbackName) {
+    const response = await fetch(`${API_BASE}/messages/${id}/attachment`, {
+      headers: _token ? { Authorization: `Bearer ${_token}` } : {},
+    });
+    if (!response.ok) {
+      const data = await response.json().catch(() => ({}));
+      throw new Error(data.error || `Attachment download failed (HTTP ${response.status}).`);
+    }
+    const disposition = response.headers.get("content-disposition") || "";
+    const filename = disposition.match(/filename="([^"]+)"/i)?.[1] || fallbackName || "attachment";
+    return { blob: await response.blob(), filename };
+  },
 
   // ── Announcements ─────────────────────────────────────────────────────────
   getAnnouncements()      { return apiFetch("/announcements"); },
@@ -191,7 +279,10 @@ async function syncStateFromAPI() {
     if (teachers)      STATE.teachers      = _mapTeachers(teachers);
     if (parents)       STATE.parents       = _mapParents(parents);
     if (classes)       STATE.classes       = _mapClasses(classes);
-    if (grades)        STATE.grades        = _presentationGrades(grades);
+    if (grades) {
+      STATE.gradeObservations = grades.observations || {};
+      STATE.grades = _presentationGrades(grades);
+    }
     if (attendance) {
       STATE.attendance = Object.fromEntries(Object.entries(attendance).map(([studentId, record]) => {
         const { days, ...totals } = record;
@@ -263,6 +354,9 @@ function _mapMessages(rows) {
     read:     m.read,
     studentId: m.studentId || m.student_id,
     thread:   m.thread || m.thread_id,
+    hasAttachment: m.has_attachment === true || Number(m.has_attachment) === 1,
+    attachmentName: m.attachment_name || null,
+    attachmentMime: m.attachment_mime || null,
   }));
 }
 
@@ -271,6 +365,9 @@ function _mapAnnouncements(rows) {
     id: a.id, title: a.title, body: a.body, date: a.date,
     audience: a.audience, author: a.author,
     priority: a.priority, authorRole: a.author_role || a.authorRole,
+    authorUserId: a.created_by_user_id || a.authorUserId || null,
+    category: a.category || "general",
+    pinned: Boolean(Number(a.pinned)),
   }));
 }
 
@@ -296,6 +393,7 @@ function _mapNotifications(rows) {
 }
 
 function _presentationGrades(grades) {
+  grades = grades?.grades || grades;
   return Object.fromEntries(Object.entries(grades || {}).map(([studentId, subjects]) => [
     studentId,
     Object.fromEntries(Object.entries(subjects || {}).map(([subject, scores]) => [
@@ -534,7 +632,11 @@ function patchScriptWithAPI() {
     const pr = document.getElementById("an-pr")?.value;
     if (!ti || !bo) { toast("Title and message are required.", "error"); return; }
     try {
-      const a = await api.addAnnouncement({ title:ti, body:bo, audience:au, priority:pr, author:STATE.currentUser.name });
+      const a = await api.addAnnouncement({
+        title:ti, body:bo, audience:au, priority:pr,
+        category:document.getElementById("an-cat")?.value || "general",
+        pinned:document.getElementById("an-pin")?.value === "1",
+      });
       STATE.announcements.unshift(_mapAnnouncements([a])[0]);
       closeModal(); toast("Announcement posted!"); nav("announcements");
     } catch(e) { toast(e.message || "Failed to post", "error"); }
@@ -547,6 +649,8 @@ function patchScriptWithAPI() {
       body:     document.getElementById("ean-bo")?.value.trim(),
       audience: document.getElementById("ean-au")?.value,
       priority: document.getElementById("ean-pr")?.value,
+      category: document.getElementById("ean-cat")?.value,
+      pinned: document.getElementById("ean-pin")?.value === "1",
     };
     try {
       const updated = await api.updateAnnouncement(id, payload);
@@ -572,8 +676,15 @@ function patchScriptWithAPI() {
   window._orig_saveGrades = window.saveGrades;
   window.saveGrades = async function() {
     try {
-      await api.bulkUpdateGrades(STATE.grades);
-      if (typeof window._orig_saveGrades === "function") window._orig_saveGrades();
+      const students = STATE.students.filter(student =>
+        student.section === STATE.currentUser.section &&
+        student.grade === STATE.currentUser.grade &&
+        student.status === "active"
+      );
+      const grades = Object.fromEntries(students.map(student => [student.id, STATE.grades[student.id] || {}]));
+      await api.bulkUpdateGrades(grades, STATE.gradeObservations);
+      toast("Grades saved successfully!");
+      nav("grades");
     } catch(e) {
       toast(e.message || "Grades could not be saved. Check your connection and try again.", "error");
     }
@@ -589,23 +700,37 @@ function patchScriptWithAPI() {
     const u      = STATE.currentUser;
     const toVal  = document.getElementById("cm-to")?.value;
     const sub    = document.getElementById("cm-sub")?.value.trim();
-    const body   = document.getElementById("cm-body")?.value.trim();
+    const body   = document.getElementById("cm-body")?.value.trim() || "";
+    const attachment = document.getElementById("cm-attachment")?.files?.[0] || null;
     const sid    = document.getElementById("cm-sid")?.value || null;
     if (!toVal)       { toast("Please select a recipient.", "error"); return; }
-    if (!sub || !body){ toast("Subject and message are required.", "error"); return; }
+    if (!sub || (!body && !attachment)){ toast("Add a subject and either a message or attachment.", "error"); return; }
+    if (attachment && attachment.size > 4 * 1024 * 1024) { toast("Attachments must be 4 MB or smaller.", "error"); return; }
     const [toRole, toId] = toVal.split("|");
-    const payload = {
-      fromName: u.name, toRole: toRole||"teacher", toId: toId||"teacher",
+    const payload = attachment ? new FormData() : {
+      toRole: toRole||"teacher", toId: toId||"teacher",
       subject: sub, body, studentId: sid, thread: null,
     };
+    if (attachment) {
+      payload.append("toRole", toRole);
+      payload.append("toId", toId);
+      payload.append("subject", sub);
+      payload.append("body", body);
+      if (sid) payload.append("studentId", sid);
+      payload.append("attachment", attachment);
+    }
     try {
       const res = await api.sendMessage(payload);
+      STATE.nextMsgId = Math.max(STATE.nextMsgId, Number(res.id) + 1);
       STATE.messages.unshift({
         id: res.id, fromRole: u.role, fromId: u.id, fromName: u.name,
         toRole, toId, subject: sub, body,
         date: new Date().toISOString().split("T")[0],
         time: new Date().toLocaleTimeString("en-PH",{hour:"2-digit",minute:"2-digit"}),
         read: false, studentId: sid, thread: null,
+        hasAttachment: Boolean(attachment),
+        attachmentName: attachment?.name || null,
+        attachmentMime: attachment?.type || null,
       });
       updateUnreadBadge(); buildSidebar(u.role);
       closeModal(); toast("Message sent!"); nav("messages");
