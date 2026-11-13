@@ -35,28 +35,18 @@ class PendingTeacherController extends Controller
             'section' => ['required', 'string', 'max:50'],
         ]);
 
-        DB::transaction(function () use ($data, $ids): void {
-            $id = $ids->nextId('pending_teachers', 'PT');
-            DB::table('pending_teachers')->insert([
-                'id' => $id,
-                'name' => $data['name'],
-                'email' => $data['email'],
-                'phone' => $data['phone'] ?? '',
-                'grade' => $data['grade'],
-                'section' => $data['section'],
-                'password' => Hash::make($data['password']),
-                'applied_date' => now()->toDateString(),
-                'status' => 'pending',
-            ]);
-            DB::table('notifications')->insert([
-                'title' => 'Teacher approval needed',
-                'body' => $data['name'].' submitted a teacher registration for review.',
-                'time' => now()->format('h:i A'),
-                'type' => 'high',
-                'is_read' => false,
-                'role' => 'admin',
-            ]);
-        });
+        $id = $ids->nextId('pending_teachers', 'PT');
+        DB::table('pending_teachers')->insert([
+            'id' => $id,
+            'name' => $data['name'],
+            'email' => $data['email'],
+            'phone' => $data['phone'] ?? '',
+            'grade' => $data['grade'],
+            'section' => $data['section'],
+            'password' => Hash::make($data['password']),
+            'applied_date' => now()->toDateString(),
+            'status' => 'pending',
+        ]);
 
         return response()->json([
             'message' => "Registration submitted! Please wait for the admin's approval.",

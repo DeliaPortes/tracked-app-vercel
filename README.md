@@ -36,8 +36,6 @@ Telegram documents the standard free broadcast allowance as up to 30 messages pe
 
 Teachers can post assignments for their assigned class from **Assignments**. Parents see assignments for their linked child’s class. Apply `backend/migrations/20261013_daily_assignments.sql` to an existing database; fresh installs include the assignments table in `backend/database.sql`.
 
-A teacher can also mark a post as a **Student Project** and edit or delete their own assignment/project posts. Existing PHP API databases must also apply `backend/migrations/20261113_announcement_assignment_management.sql` to enable project types and author-owned announcement management; Laravel deployments receive the equivalent columns through migrations.
-
 A new Flutter project.
 
 ## Demo login accounts

@@ -63,7 +63,6 @@ CREATE TABLE assignments (
   section         VARCHAR(50) NOT NULL,
   title           VARCHAR(160) NOT NULL,
   subject         VARCHAR(100) NOT NULL,
-  work_type       VARCHAR(20) NOT NULL DEFAULT 'assignment',
   description     TEXT NOT NULL,
   assignment_date DATE NOT NULL,
   due_date        DATE NULL,
@@ -125,10 +124,7 @@ CREATE TABLE announcements (
   audience    ENUM('all','teacher','parent') DEFAULT 'all',
   author      VARCHAR(150),
   author_role VARCHAR(20),
-  priority    ENUM('normal','high') DEFAULT 'normal',
-  category    VARCHAR(20) NOT NULL DEFAULT 'general',
-  pinned      TINYINT(1) NOT NULL DEFAULT 0,
-  created_by_user_id BIGINT UNSIGNED NULL
+  priority    ENUM('normal','high') DEFAULT 'normal'
 ) ENGINE=InnoDB;
 
 -- ── Notifications ────────────────────────────────────────────────────────
@@ -269,7 +265,3 @@ INSERT INTO users (role,linked_id,email,password,name,phone,school) VALUES
 ('parent','P009','pcruz@gmail.com','$2b$12$ChuE8gTd93khXRVe/ClaluCJ8jwj6UOB/Tvp3YDhyvn0chVNqwqLW','Mrs. Paz Cruz','09259012345',NULL),
 ('parent','P010','lbautista@gmail.com','$2b$12$ChuE8gTd93khXRVe/ClaluCJ8jwj6UOB/Tvp3YDhyvn0chVNqwqLW','Mr. Leo Bautista','09260123456',NULL),
 ('admin','admin','admin@tracked.edu','$2b$12$ChuE8gTd93khXRVe/ClaluCJ8jwj6UOB/Tvp3YDhyvn0chVNqwqLW','Principal Roberto Cruz',NULL,'Polangui South Central School');
-
-UPDATE announcements
-SET created_by_user_id = (SELECT id FROM users WHERE role = 'admin' AND linked_id = 'admin' LIMIT 1)
-WHERE author_role = 'admin';

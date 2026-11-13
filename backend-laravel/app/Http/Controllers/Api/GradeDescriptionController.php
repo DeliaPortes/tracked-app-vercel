@@ -25,25 +25,13 @@ class GradeDescriptionController extends Controller
     public function bulkUpdate(Request $request, StudentAccess $students): JsonResponse
     {
         $data = $request->validate([
-            'quarter' => ['required', Rule::in(['Q1', 'Q2', 'Q3', 'Final'])],
+            'quarter' => ['required', Rule::in(['Q1', 'Q2', 'Q3'])],
             'descriptions' => ['required', 'array', 'min:1'],
-            'descriptions.*' => ['nullable', 'string', 'max:2000'],
-            'remarks' => ['prohibited'],
+            'descriptions.*' => ['present', 'string', 'max:2000'],
         ]);
 
         DB::transaction(function () use ($data, $request, $students): void {
-            $studentIds = array_unique(array_keys($data['descriptions']));
-
-            foreach ($studentIds as $studentId) {
-                $description = $data['descriptions'][$studentId] ?? '';
-                $description ??= '';
-                if ($data['quarter'] === 'Final') {
-                    abort_unless(
-                        DB::table('students')->where('id', $studentId)->where('grade', 'Grade 1')->exists(),
-                        422,
-                        'Final observations are only available for Grade 1.'
-                    );
-                }
+            foreach ($data['descriptions'] as $studentId => $description) {
                 abort_unless(
                     $students->canAccess($request->user(), (string) $studentId),
                     403,
@@ -54,13 +42,7 @@ class GradeDescriptionController extends Controller
                     ->where('student_id', $studentId)
                     ->where('quarter', $data['quarter']);
 
-                $existing = $query->first(['remark', 'description']);
-                $remark = $data['quarter'] === 'Final' ? null : $existing?->remark;
-                $description = array_key_exists($studentId, $data['descriptions'])
-                    ? trim($description)
-                    : ($existing?->description ?? '');
-
-                if ($description === '' && $remark === null) {
+                if (trim($description) === '') {
                     $query->delete();
 
                     continue;
@@ -70,13 +52,12 @@ class GradeDescriptionController extends Controller
                     [[
                         'student_id' => $studentId,
                         'quarter' => $data['quarter'],
-                        'description' => $description,
-                        'remark' => $remark,
+                        'description' => trim($description),
                         'created_at' => now(),
                         'updated_at' => now(),
                     ]],
                     ['student_id', 'quarter'],
-                    ['description', 'remark', 'updated_at']
+                    ['description', 'updated_at']
                 );
             }
         });

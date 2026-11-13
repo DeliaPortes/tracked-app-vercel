@@ -127,15 +127,14 @@ source control.
 ## Academic and communication API deployment
 
 Teachers can post announcements and manage their own assignment/project posts.
-Grade entry saves scores and quarter descriptions through the API. These
-features require the migrations
-`2026_10_31_000000_add_announcement_assignment_and_grade_descriptions` and
-`2026_11_12_000003_add_grade_remarks` (for Grade 1 final remarks).
+Grade entry saves both scores and quarter descriptions through the API. These
+features require the migration
+`2026_10_31_000000_add_announcement_assignment_and_grade_descriptions`.
 Render startup does not run general pending migrations automatically. Apply
 other migrations only after confirming the service targets the separate
 `tracked_app_laravel` schema, never the legacy PHP database. The web service
-automatically applies the reset-code and Grade 1 remarks migrations; it does
-not run unrelated pending migrations or change existing account data.
+automatically applies only the new reset-code table migration; it does not
+change existing account data.
 
 ## Push-notification integration status
 

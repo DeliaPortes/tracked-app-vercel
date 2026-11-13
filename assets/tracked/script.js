@@ -59,7 +59,7 @@ const STATE = {
   ],
 
   notifications: [
-    {id:1,title:'Grade submission due',body:'All teachers must complete grade entry by Friday afternoon.',time:'2h ago',type:'high',read:false},
+    {id:1,title:'Q4 grade submission due',body:'All teachers must complete grade entry by Friday afternoon.',time:'2h ago',type:'high',read:false},
     {id:2,title:'New parent message received',body:'A parent has sent a new message about student progress.',time:'5h ago',type:'normal',read:false},
     {id:3,title:'School news posted',body:'New announcements are now available for all users.',time:'1d ago',type:'normal',read:false},
   ],
@@ -134,8 +134,7 @@ const STATE = {
   },
   get subjects(){ return subjectsForCurrentUser(); },
   subjectLabels: {math:'Mathematics',science:'Science',english:'English',filipino:'Filipino',gmrc:'GMRC',ap:'Araling Panlipunan',writing:'Writing',mapeh:'MAPEH',makabansa:'Makabansa',reading_literacy:'Reading and Literacy',language:'Language'},
-  quarters: ['Q1','Q2','Q3','Final'],
-  gradeDescriptions: {},
+  quarters: ['Q1','Q2','Q3','Q4','Final'],
   nextStudentId: 11,
   nextTeacherId: 4,
   nextMsgId: 6,
@@ -344,10 +343,10 @@ const normalizeGradeValue = value => {
 };
 const avg = a => {
   if (!Array.isArray(a) || !a.length) return 0;
-  const values = a.slice(0, 3).map(normalizeGradeValue).filter(v => Number.isFinite(v) && v > 0);
+  const values = a.map(normalizeGradeValue).filter(v => Number.isFinite(v) && v > 0);
   return values.length ? Math.round(values.reduce((s, v) => s + v, 0) / values.length) : 0;
 };
-const validGrades = arr => Array.isArray(arr) ? arr.slice(0, 3).map(normalizeGradeValue).filter(v => Number.isFinite(v) && v > 0) : [];
+const validGrades = arr => Array.isArray(arr) ? arr.map(normalizeGradeValue).filter(v => Number.isFinite(v) && v > 0) : [];
 const safeAverage = arr => {
   const valid = validGrades(arr);
   return valid.length ? Math.round(valid.reduce((s, v) => s + v, 0) / valid.length) : null;
@@ -379,42 +378,6 @@ const gradeDisplay = (student, score) => {
   return grade1Scale.reduce((closest, level) => Math.abs(level.value - value) < Math.abs(closest.value - value) ? level : closest).letter;
 };
 const grade1Descriptor = score => grade1Scale.find(level=>level.letter===score);
-const grade1FinalLetter = student => {
-  const grades = STATE.grades?.[student.id] || {};
-  const subjects = STATE.subjectSets?.[student.grade] || STATE.subjects;
-  const score = averageScores(subjects.map(subject => safeAverage(grades[subject])));
-  return score === null ? '—' : gradeDisplay(student, score);
-};
-const getAssignedClasses = () => {
-  const classes = new Map();
-  (STATE.classes || []).forEach(classroom => {
-    if (!classroom.grade || !classroom.section) return;
-    const key = `${classroom.grade.trim().toLowerCase()}|${classroom.section.trim().toLowerCase()}`;
-    classes.set(key, { ...classroom, teacherId: classroom.teacherId || null });
-  });
-  (STATE.teachers || []).forEach(teacher => {
-    if (!teacher.grade || !teacher.section) return;
-    const key = `${teacher.grade.trim().toLowerCase()}|${teacher.section.trim().toLowerCase()}`;
-    const classroom = classes.get(key);
-    if (classroom) {
-      if (!classroom.teacherId) classroom.teacherId = teacher.id;
-      return;
-    }
-    classes.set(key, {
-      id: `teacher-assignment-${teacher.id}`,
-      grade: teacher.grade,
-      section: teacher.section,
-      teacherId: teacher.id,
-      year: '',
-    });
-  });
-  return [...classes.values()].sort((a, b) =>
-    a.grade.localeCompare(b.grade, undefined, { numeric: true }) || a.section.localeCompare(b.section)
-  );
-};
-const escapeGradeText = value => String(value ?? '').replace(/[&<>"']/g, character => ({
-  '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;',
-}[character]));
 const gbadge = n => n>=90?'bg-green':n>=80?'bg-blue':n>=75?'bg-amber':'bg-red';
 const gcol = n => n>=90?'var(--green)':n>=80?'var(--blue)':n>=75?'var(--amber)':'var(--red)';
 const gradeColor = (student, score) => {
@@ -458,14 +421,7 @@ function showConfirm(title, msg, onYes){
     </div>
   </div>`;
   document.body.appendChild(ov);
-  ov.querySelector('#confirm-yes').onclick = async function(){
-    this.disabled = true;
-    try {
-      await onYes();
-    } finally {
-      ov.remove();
-    }
-  };
+  ov.querySelector('#confirm-yes').onclick = ()=>{ ov.remove(); onYes(); };
 }
 
 let _modalStack = [];
@@ -807,103 +763,54 @@ function pgAssignments(el){
     String(b.assignmentDate).localeCompare(String(a.assignmentDate)) || Number(b.id)-Number(a.id));
   const today = assignmentDateToday();
   const subjects = STATE.subjects;
-  const assignmentForm=(assignment=null)=>`
-    <div class="card-header"><div class="card-title" style="margin:0">${assignment?'Edit':'Post'} an ${assignment?.workType==='project'?'Student Project':'Assignment'}</div></div>
-    <div class="form-grid form-row-2">
-      <div class="fg"><label for="as-title">Title*</label><input id="as-title" maxlength="160" required placeholder="e.g. Practice multiplication" value="${escapeAssignmentText(assignment?.title||'')}"></div>
-      <div class="fg"><label for="as-type">Type*</label><select id="as-type" required><option value="assignment" ${assignment?.workType!=='project'?'selected':''}>Assignment</option><option value="project" ${assignment?.workType==='project'?'selected':''}>Student Project</option></select></div>
-      <div class="fg"><label for="as-subject">Subject*</label><select id="as-subject" required>${subjects.map(subject=>`<option value="${escapeAssignmentText(subject)}" ${assignment?.subject===subject?'selected':''}>${escapeAssignmentText(STATE.subjectLabels[subject] || subject)}</option>`).join('')}</select></div>
-      <div class="fg"><label for="as-date">Post date*</label><input id="as-date" type="date" value="${escapeAssignmentText(assignment?.assignmentDate||today)}" onchange="document.getElementById('as-due').min=this.value" required></div>
-      <div class="fg"><label for="as-due">Due date</label><input id="as-due" type="date" min="${escapeAssignmentText(assignment?.assignmentDate||today)}" value="${escapeAssignmentText(assignment?.dueDate||'')}"></div>
-      <div class="fg" style="grid-column:1/-1"><label for="as-description">Details*</label><textarea id="as-description" maxlength="5000" required placeholder="What should students complete?" style="min-height:100px">${escapeAssignmentText(assignment?.description||'')}</textarea></div>
-    </div>
-    <div class="page-actions" style="justify-content:flex-end;margin-top:14px"><button class="btn btn-primary" type="submit">${assignment?'Save Changes':'Post'}</button></div>`;
 
   el.innerHTML = `
     <div class="page-head">
       <div><div class="page-title">Assignments</div><div class="page-sub">${isTeacher ? `${escapeAssignmentText(STATE.currentUser.grade)} – ${escapeAssignmentText(STATE.currentUser.section)}` : 'Assignments for your child’s class'}</div></div>
     </div>
     ${isTeacher ? `
-      <form class="card" onsubmit="saveAssignment(event)" style="margin-bottom:18px">${assignmentForm()}</form>` : ''}
+      <form class="card" onsubmit="saveAssignment(event)" style="margin-bottom:18px">
+        <div class="card-header"><div class="card-title" style="margin:0">Post an Assignment</div></div>
+        <div class="form-grid form-row-2">
+          <div class="fg"><label for="as-title">Title*</label><input id="as-title" maxlength="160" required placeholder="e.g. Practice multiplication"></div>
+          <div class="fg"><label for="as-subject">Subject*</label><select id="as-subject" required>${subjects.map(subject=>`<option value="${escapeAssignmentText(subject)}">${escapeAssignmentText(STATE.subjectLabels[subject] || subject)}</option>`).join('')}</select></div>
+          <div class="fg"><label for="as-date">Assignment date*</label><input id="as-date" type="date" value="${today}" onchange="document.getElementById('as-due').min=this.value" required></div>
+          <div class="fg"><label for="as-due">Due date</label><input id="as-due" type="date" min="${today}"></div>
+          <div class="fg" style="grid-column:1/-1"><label for="as-description">Instructions*</label><textarea id="as-description" maxlength="5000" required placeholder="What should students complete?" style="min-height:100px"></textarea></div>
+        </div>
+        <div class="page-actions" style="justify-content:flex-end;margin-top:14px"><button class="btn btn-primary" type="submit">Post Assignment</button></div>
+      </form>` : ''}
     <div style="display:grid;gap:12px">
       ${assignments.map(assignment=>`
         <article class="card" style="overflow-wrap:anywhere">
           <div class="flex aic jb" style="gap:10px;flex-wrap:wrap;margin-bottom:8px">
-            <span class="badge ${assignment.workType==='project'?'bg-amber':'bg-blue'}">${assignment.workType==='project'?'Student Project':'Assignment'}</span>
             <span class="badge bg-blue">${escapeAssignmentText(STATE.subjectLabels[assignment.subject] || assignment.subject)}</span>
             <span class="txs tm">${escapeAssignmentText(assignment.assignmentDate)}</span>
           </div>
           <div style="font-size:16px;font-weight:800;margin-bottom:5px">${escapeAssignmentText(assignment.title)}</div>
           <div class="txs tmm mb-10">${escapeAssignmentText(assignment.grade)} – ${escapeAssignmentText(assignment.section)}${assignment.dueDate ? ` &nbsp;·&nbsp; Due ${escapeAssignmentText(assignment.dueDate)}` : ''}${assignment.author ? ` &nbsp;·&nbsp; By ${escapeAssignmentText(assignment.author)}` : ''}</div>
           <p class="ts tm" style="line-height:1.7;white-space:pre-wrap;margin:0">${escapeAssignmentText(assignment.description)}</p>
-          ${isTeacher?`<div class="flex gap-8 mt-12"><button class="btn btn-secondary btn-xs" onclick="openEditAssignment(${assignment.id})">Edit</button><button class="btn btn-danger btn-xs" onclick="deleteAssignment(${assignment.id})">Delete</button></div>`:''}
         </article>`).join('')}
       ${assignments.length === 0 ? `<div class="card"><div class="empty-state"><div class="es-icon">📝</div><div class="es-title">No assignments yet</div></div></div>` : ''}
     </div>`;
 }
 
-async function saveAssignment(event, id=null){
+async function saveAssignment(event){
   event.preventDefault();
   const title = document.getElementById('as-title')?.value.trim();
-  const workType = document.getElementById('as-type')?.value;
   const subject = document.getElementById('as-subject')?.value;
   const assignmentDate = document.getElementById('as-date')?.value;
   const dueDate = document.getElementById('as-due')?.value || null;
   const description = document.getElementById('as-description')?.value.trim();
-  if(!title || !['assignment','project'].includes(workType) || !subject || !assignmentDate || !description){ toast('Please complete all required assignment fields.','error'); return; }
-  const payload={title, subject, workType, assignmentDate, dueDate, description};
+  if(!title || !subject || !assignmentDate || !description){ toast('Please complete all required assignment fields.','error'); return; }
   try {
-    const saved = typeof api!=='undefined'&&api.getToken()
-      ? id ? await api.updateAssignment(id,payload) : await api.addAssignment(payload)
-      : {...payload,id:id||Date.now(),grade:STATE.currentUser.grade,section:STATE.currentUser.section,author:STATE.currentUser.name};
-    const mapped=typeof _mapAssignments==='function'?_mapAssignments([saved])[0]:saved;
-    const index=STATE.assignments.findIndex(item=>String(item.id)===String(id));
-    if(index>=0) STATE.assignments[index]=mapped;
-    else STATE.assignments.unshift(mapped);
-    toast(id?'Assignment updated.':'Assignment posted.');
+    const saved = await api.addAssignment({title, subject, assignmentDate, dueDate, description});
+    STATE.assignments.unshift(_mapAssignments([saved])[0]);
+    toast('Assignment posted.');
     nav('assignments');
   } catch(error) {
-    toast(error.message || `Assignment could not be ${id?'updated':'posted'}.`,'error');
+    toast(error.message || 'Assignment could not be posted.','error');
   }
-}
-
-function openEditAssignment(id){
-  const assignment=STATE.assignments.find(item=>String(item.id)===String(id));
-  if(!assignment||STATE.currentUser.role!=='teacher') return;
-  const today=assignmentDateToday();
-  const subjects=STATE.subjects;
-  openModal(`
-    <form onsubmit="saveAssignment(event,${Number(id)})">
-      <div class="modal-header"><div class="modal-title">Edit Assignment or Project</div><button class="modal-close" type="button" onclick="closeModal()">✕</button></div>
-      <div class="modal-body">${(()=>{
-        const type=assignment.workType==='project'?'project':'assignment';
-        return `<div class="form-grid form-row-2">
-          <div class="fg"><label for="as-title">Title*</label><input id="as-title" maxlength="160" required value="${escapeAssignmentText(assignment.title)}"></div>
-          <div class="fg"><label for="as-type">Type*</label><select id="as-type"><option value="assignment" ${type==='assignment'?'selected':''}>Assignment</option><option value="project" ${type==='project'?'selected':''}>Student Project</option></select></div>
-          <div class="fg"><label for="as-subject">Subject*</label><select id="as-subject">${subjects.map(subject=>`<option value="${escapeAssignmentText(subject)}" ${assignment.subject===subject?'selected':''}>${escapeAssignmentText(STATE.subjectLabels[subject]||subject)}</option>`).join('')}</select></div>
-          <div class="fg"><label for="as-date">Post date*</label><input id="as-date" type="date" value="${escapeAssignmentText(assignment.assignmentDate||today)}" onchange="document.getElementById('as-due').min=this.value" required></div>
-          <div class="fg"><label for="as-due">Due date</label><input id="as-due" type="date" min="${escapeAssignmentText(assignment.assignmentDate||today)}" value="${escapeAssignmentText(assignment.dueDate||'')}"></div>
-          <div class="fg" style="grid-column:1/-1"><label for="as-description">Details*</label><textarea id="as-description" maxlength="5000" required style="min-height:100px">${escapeAssignmentText(assignment.description)}</textarea></div>
-        </div>`;
-      })()}</div>
-      <div class="modal-footer"><button class="btn btn-secondary" type="button" onclick="closeModal()">Cancel</button><button class="btn btn-primary" type="submit">Save Changes</button></div>
-    </form>`);
-}
-
-function deleteAssignment(id){
-  if(STATE.currentUser.role!=='teacher') return;
-  const assignment=STATE.assignments.find(item=>String(item.id)===String(id));
-  if(!assignment) return;
-  showConfirm('Delete Assignment',`Remove "<strong>${escapeAssignmentText(assignment.title)}</strong>"?`,async()=>{
-    try{
-      if(typeof api!=='undefined'&&api.getToken()) await api.deleteAssignment(id);
-      STATE.assignments=STATE.assignments.filter(item=>String(item.id)!==String(id));
-      toast('Assignment deleted.');
-      nav('assignments');
-    }catch(error){
-      toast(error.message||'Assignment could not be deleted.','error');
-    }
-  });
 }
 
 /* ════════════════════════════════════════
@@ -911,19 +818,12 @@ function deleteAssignment(id){
    ════════════════════════════════════════ */
 function pgTeacherDash(el){
   const u = STATE.currentUser;
-  const isGrade1 = u.grade === 'Grade 1';
   const myStudents = STATE.students.filter(s=>s.section===u.section&&s.grade===u.grade&&s.status==='active');
   const unread = STATE.messages.filter(m=>!m.read&&m.toRole==='teacher'&&m.toId===u.id).length;
   let allScores=[];
   myStudents.forEach(s=>{const g=STATE.grades[s.id];if(g) STATE.subjects.forEach(sub=>{const score=safeAverage(g[sub]);if(score !== null) allScores.push(score);});});
   const clsAvg = averageScores(allScores) ?? 0;
-  const lowCount = myStudents.filter(s=>{
-    const grades=STATE.grades[s.id];
-    return grades&&(STATE.subjectSets[s.grade]||STATE.subjects).some(sub=>{
-      const score=safeAverage(grades[sub]);
-      return score!==null&&(isGrade1?['D','E'].includes(gradeDisplay(s,score)):score<75);
-    });
-  }).length;
+  const lowCount = myStudents.filter(s=>{const g=STATE.grades[s.id];return g&&STATE.subjects.some(sub=>{const score=safeAverage(g[sub]);return score !== null&&score<75;});}).length;
   const totPres = myStudents.reduce((a,s)=>{const at=STATE.attendance[s.id];return a+(at?at.present+(at.half_day||0)*0.5:0);},0);
   const totAll  = myStudents.reduce((a,s)=>{const at=STATE.attendance[s.id];return a+(at?at.total:0);},0);
   const attR = totAll?Math.round(totPres/totAll*100):0;
@@ -940,7 +840,7 @@ function pgTeacherDash(el){
       <div class="hero-sub">${today} &nbsp;·&nbsp; ${u.grade} – ${u.section}</div>
       <div class="hero-kpis">
         <div><div class="hero-kpi-val">${myStudents.length}</div><div class="hero-kpi-lbl">Students</div></div>
-        <div><div class="hero-kpi-val">${isGrade1?gradeDisplay({grade:u.grade},clsAvg):clsAvg}</div><div class="hero-kpi-lbl">${isGrade1?'Class Grade':'Class Average'}</div></div>
+        <div><div class="hero-kpi-val">${u.grade==='Grade 1'?gradeDisplay({grade:u.grade},clsAvg):clsAvg}</div><div class="hero-kpi-lbl">Class Average</div></div>
         <div><div class="hero-kpi-val">${attR}%</div><div class="hero-kpi-lbl">Attendance Rate</div></div>
         <div><div class="hero-kpi-val">${unread}</div><div class="hero-kpi-lbl">Unread Messages</div></div>
       </div>
@@ -949,8 +849,8 @@ function pgTeacherDash(el){
 
   <div class="stats-grid">
     <div class="stat-card"><div class="stat-lbl">My Students</div><div class="stat-val green">${myStudents.length}</div><div class="stat-foot">${u.grade} – ${u.section}</div><div class="stat-bar"><div class="stat-bar-f" style="width:100%;background:var(--green)"></div></div></div>
-    <div class="stat-card"><div class="stat-lbl">${u.grade==='Grade 1'?'Class Grade':'Class Average'}</div><div class="stat-val ${clsAvg>=85?'green':clsAvg>=75?'amber':'red'}">${u.grade==='Grade 1'?gradeDisplay({grade:u.grade},clsAvg):clsAvg}</div><div class="stat-foot">${u.grade==='Grade 1'?gradeDisplay({grade:u.grade},clsAvg):glabel(clsAvg)}</div><div class="stat-bar"><div class="stat-bar-f" style="width:${clsAvg}%;background:${gcol(clsAvg)}"></div></div></div>
-    <div class="stat-card"><div class="stat-lbl">${isGrade1?'Needs Support':'Need Attention'}</div><div class="stat-val ${lowCount>0?'red':'green'}">${lowCount}</div><div class="stat-foot">${isGrade1?'Developing or Emerging descriptors':'Students below 75'}</div><div class="stat-bar"><div class="stat-bar-f" style="width:${myStudents.length?lowCount/myStudents.length*100:0}%;background:var(--red)"></div></div></div>
+    <div class="stat-card"><div class="stat-lbl">Class Average</div><div class="stat-val ${clsAvg>=85?'green':clsAvg>=75?'amber':'red'}">${u.grade==='Grade 1'?gradeDisplay({grade:u.grade},clsAvg):clsAvg}</div><div class="stat-foot">${u.grade==='Grade 1'?gradeDisplay({grade:u.grade},clsAvg):glabel(clsAvg)}</div><div class="stat-bar"><div class="stat-bar-f" style="width:${clsAvg}%;background:${gcol(clsAvg)}"></div></div></div>
+    <div class="stat-card"><div class="stat-lbl">Need Attention</div><div class="stat-val ${lowCount>0?'red':'green'}">${lowCount}</div><div class="stat-foot">Students below 75</div><div class="stat-bar"><div class="stat-bar-f" style="width:${myStudents.length?lowCount/myStudents.length*100:0}%;background:var(--red)"></div></div></div>
     <div class="stat-card"><div class="stat-lbl">Unread Messages</div><div class="stat-val ${unread>0?'amber':'green'}">${unread}</div><div class="stat-foot">Parent messages</div><div class="stat-bar"><div class="stat-bar-f" style="width:${Math.min(unread*15,100)}%;background:var(--amber)"></div></div></div>
   </div>
 
@@ -1020,7 +920,7 @@ function pgTeacherDash(el){
           <div class="txs tmm fw7" style="text-transform:uppercase;letter-spacing:.5px;margin-bottom:6px">${STATE.subjectLabels[sub].split(' ')[0]}</div>
           <div style="font-size:28px;font-weight:800;color:${sa === null ? 'var(--text3)' : gcol(sa)};letter-spacing:-1px">${subjectGrade}</div>
           <div style="height:4px;background:var(--surface2);border-radius:2px;margin-top:8px"><div style="height:100%;width:${sa === null ? 0 : sa}%;background:${sa === null ? 'var(--border)' : gcol(sa)};border-radius:2px"></div></div>
-          ${u.grade==='Grade 1'?'':`<div class="txs tmm mt-8">${sa === null ? 'Not graded' : glabel(sa)}</div>`}
+          <div class="txs tmm mt-8">${sa === null ? 'Not graded' : u.grade==='Grade 1'?grade1Descriptor(subjectGrade)?.name: glabel(sa)}</div>
         </div>`;
       }).join('')}
     </div>
@@ -1066,7 +966,7 @@ function pgParentDash(el){
       <div class="hero-name">Welcome, ${u.name.split(' ')[1]}! 👋</div>
       <div class="hero-sub">Monitoring: <strong style="color:#fff">${child?.name||'No linked student'}</strong>${child?` &nbsp;·&nbsp; ${child.grade} – ${child.section}`:''}</div>
       <div class="hero-kpis">
-        <div><div class="hero-kpi-val">${displayOv}</div><div class="hero-kpi-lbl">${u.grade==='Grade 1'?'Overall Grade':'Overall Average'}</div></div>
+        <div><div class="hero-kpi-val">${displayOv}</div><div class="hero-kpi-lbl">Overall Average</div></div>
         <div><div class="hero-kpi-val">${attR}%</div><div class="hero-kpi-lbl">Attendance Rate</div></div>
         <div><div class="hero-kpi-val">${att.absent}</div><div class="hero-kpi-lbl">Days Absent</div></div>
         <div><div class="hero-kpi-val">${unread}</div><div class="hero-kpi-lbl">New Messages</div></div>
@@ -1116,20 +1016,12 @@ function pgParentDash(el){
         <div class="card-title">Quarterly Grades – Mathematics</div>
         <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:8px">
           ${STATE.quarters.map((q,i)=>{
-            const isGrade1Final=i===3&&child?.grade==='Grade 1';
-            const sc = i < 3 && g.math ? Number(g.math[i]) : i===3&&!isGrade1Final ? safeAverage(g.math) : null;
-            const finalLetter = isGrade1Final ? grade1FinalLetter(child) : null;
-            const finalValue=grade1Scale.find(level=>level.letter===finalLetter)?.value||0;
-            const hasScore = isGrade1Final ? finalLetter!=='—' : Number.isFinite(sc) && sc > 0;
-            const displayGrade = isGrade1Final ? finalLetter : hasScore ? gradeDisplay(child,sc) : '—';
-            const colorScore=isGrade1Final?finalValue:sc;
-            const finalObservation=STATE.gradeDescriptions[child?.id]?.Final?.description||'';
-            return `<div style="padding:14px 8px;background:${!hasScore?'var(--bg)':colorScore>=90?'var(--green-l)':colorScore>=75?'var(--amber-l)':'var(--red-l)'};border-radius:10px;text-align:center">
-              <div class="txs tmm fw7" style="text-transform:uppercase;letter-spacing:.5px;margin-bottom:5px">${q==='Final'&&child?.grade==='Grade 1'?'GRADE':q}</div>
-              <div style="font-size:24px;font-weight:800;color:${hasScore?gcol(isGrade1Final?finalValue:sc):'var(--text3)'};letter-spacing:-1px">${displayGrade}</div>
-              ${child?.grade==='Grade 1'
-                ? `<div class="txs" style="color:${hasScore?gcol(isGrade1Final?finalValue:sc):'var(--text3)'};margin-top:4px">${isGrade1Final?finalObservation||'—':''}</div>`
-                : `<div class="txs" style="color:${hasScore?gcol(sc):'var(--text3)'};margin-top:4px">${hasScore?sc>=90?'Outstanding':sc>=75?'Satisfactory':'Below':'Not available'}</div>`}
+            const sc = i < 4 && g.math ? Number(g.math[i]) : null;
+            const hasScore = Number.isFinite(sc) && sc > 0;
+            return `<div style="padding:14px 8px;background:${!hasScore?'var(--bg)':sc>=90?'var(--green-l)':sc>=75?'var(--amber-l)':'var(--red-l)'};border-radius:10px;text-align:center">
+              <div class="txs tmm fw7" style="text-transform:uppercase;letter-spacing:.5px;margin-bottom:5px">${q}</div>
+              <div style="font-size:24px;font-weight:800;color:${hasScore?gcol(sc):'var(--text3)'};letter-spacing:-1px">${hasScore ? gradeDisplay(child,sc) : '—'}</div>
+              <div class="txs" style="color:${hasScore?gcol(sc):'var(--text3)'};margin-top:4px">${hasScore ? (child?.grade==='Grade 1'?gradeDisplay(child,sc):sc>=90?'Outstanding':sc>=75?'Satisfactory':'Below') : 'Not available'}</div>
             </div>`;
           }).join('')}
         </div>
@@ -1209,7 +1101,7 @@ function pgAdminDash(el){
     <div class="stat-card">
       <div class="stat-lbl">Teachers</div>
       <div class="stat-val blue">${STATE.teachers.length}</div>
-      <div class="stat-foot">${getAssignedClasses().length} classes assigned</div>
+      <div class="stat-foot">${STATE.classes.length} classes assigned</div>
       <div class="stat-bar"><div class="stat-bar-f" style="width:100%;background:var(--blue)"></div></div>
     </div>
     <div class="stat-card">
@@ -1408,7 +1300,7 @@ function pgStudents(el){
     <div class="page-sub" id="students-count">${getFiltered().length} student(s)</div></div>
     ${isTeacher?`<div class="page-actions">
       <button class="btn btn-secondary" onclick="exportStudents()">Export</button>
-      <button id="student-import-button" class="btn btn-secondary" type="button" onclick="document.getElementById('student-csv-file').click()">Import</button>
+      <label class="btn btn-secondary" for="student-csv-file">Import</label>
       <input id="student-csv-file" type="file" accept=".csv,.xls,.xlsx,text/csv,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" hidden onchange="importStudentsSpreadsheet(this)">
       <button class="btn btn-primary" onclick="openAddStudentModal()">+ Add Student</button>
     </div>`:''}
@@ -1611,9 +1503,6 @@ async function importStudentsSpreadsheet(input){
   const file=input.files?.[0];
   input.value='';
   if(!file) return;
-  const finishLoading=typeof beginActionLoading==='function'
-    ? beginActionLoading(document.getElementById('student-import-button'),'Importing…')
-    : ()=>{};
   try{
     const rows=await readSpreadsheetRows(file);
     if(rows.length<2) throw new Error('The spreadsheet has no student rows.');
@@ -1660,8 +1549,6 @@ async function importStudentsSpreadsheet(input){
     nav('students');
   }catch(error){
     toast(error.message||'Could not import this spreadsheet.','error');
-  }finally{
-    finishLoading();
   }
 }
 
@@ -1732,7 +1619,7 @@ function viewStudentModal(id){
     </div>
     <div class="fw7 ts mb-8">Academic Performance</div>
     ${(STATE.subjectSets[s.grade]||STATE.subjects).map(sub=>{const sc=avg(g[sub]||[]);return `<div class="flex aic jb" style="padding:8px 0;border-bottom:1px solid var(--border)"><span class="ts">${STATE.subjectLabels[sub]}</span><span class="badge ${sc?gbadge(sc):'bg-gray'}">${gradeDisplay(s,sc)}</span></div>`;}).join('')}
-    <div style="margin-top:12px;padding:12px;background:var(--bg);border-radius:9px;text-align:center"><div class="txs tmm">${s.grade==='Grade 1'?'Overall Grade':'Overall Average'}</div><div style="font-size:28px;font-weight:800;color:${gradeColor(s,ov)}">${gradeDisplay(s,ov)}</div><div class="ts" style="color:${gradeColor(s,ov)}">${s.grade==='Grade 1'?gradeDisplay(s,ov):glabel(ov)}</div></div>
+    <div style="margin-top:12px;padding:12px;background:var(--bg);border-radius:9px;text-align:center"><div class="txs tmm">Overall Average</div><div style="font-size:28px;font-weight:800;color:${gradeColor(s,ov)}">${gradeDisplay(s,ov)}</div><div class="ts" style="color:${gradeColor(s,ov)}">${s.grade==='Grade 1'?gradeDisplay(s,ov):glabel(ov)}</div></div>
   </div>
   <div class="modal-footer"><button class="btn btn-secondary" onclick="closeModal()">Close</button></div>`);
 }
@@ -1744,67 +1631,23 @@ function deleteStudent(id, name){
   });
 }
 
-function downloadPdf(filename, title, headers, rows, sections=null){
+function downloadPdf(filename, title, headers, rows){
   const JsPDF = window.jspdf?.jsPDF;
   if(!JsPDF){ toast('PDF service is unavailable. Connect to the internet and try again.','error'); return; }
   const doc = new JsPDF({orientation:'landscape'});
   const margin = 12;
-  const pageWidth=doc.internal.pageSize.getWidth();
-  const pageHeight=doc.internal.pageSize.getHeight();
-  let y=16;
-  const drawHeading=(sectionTitle,tableHeaders)=>{
-    doc.setFontSize(14);
-    doc.setFont(undefined,'bold');
-    doc.text(title,margin,y);
-    y+=8;
-    if(sectionTitle!==title){
-      doc.setFontSize(10);
-      doc.text(sectionTitle,margin,y);
-      y+=6;
-    }
-    drawRow(tableHeaders,true);
-  };
-  const drawRow=(values,bold=false)=>{
-    const width=(pageWidth-margin*2)/values.length;
-    const lines=values.map(value=>{
-      const wrapped=doc.splitTextToSize(String(value??''),width-3);
-      return wrapped.length>36?[...wrapped.slice(0,35),`${wrapped[35]}…`]:wrapped;
-    });
-    const rowHeight=Math.max(7,...lines.map(value=>value.length*3.4+2));
-    if(y+rowHeight>pageHeight-12){
-      doc.addPage();
-      y=16;
-      if(sections){
-        drawHeading(activeSection.title,activeSection.headers);
-      }else{
-        doc.setFontSize(14);
-        doc.setFont(undefined,'bold');
-        doc.text(title,margin,y);
-        y+=8;
-        drawRow(headers,true);
-      }
-    }
-    doc.setFontSize(7);
+  let y = 16;
+  doc.setFontSize(16); doc.text(title, margin, y); y += 10;
+  doc.setFontSize(8);
+  const width = (doc.internal.pageSize.getWidth()-margin*2)/headers.length;
+  const writeRow = (values, bold=false) => {
+    if(y > 195){ doc.addPage(); y=16; }
     doc.setFont(undefined,bold?'bold':'normal');
-    values.forEach((value,index)=>{
-      const x=margin+index*width;
-      doc.rect(x,y,width,rowHeight);
-      doc.text(lines[index],x+1.5,y+3.5);
-    });
-    y+=rowHeight;
+    values.forEach((value,index)=>doc.text(String(value ?? '').slice(0,28), margin+index*width, y));
+    y += 6;
   };
-  let activeSection=null;
-  if(sections){
-    sections.forEach((section,index)=>{
-      if(index>0){ doc.addPage(); y=16; }
-      activeSection=section;
-      drawHeading(section.title,section.headers);
-      section.rows.forEach(row=>drawRow(row));
-    });
-  }else{
-    drawHeading(title,headers);
-    rows.forEach(row=>drawRow(row));
-  }
+  writeRow(headers,true); doc.line(margin,y-4,doc.internal.pageSize.getWidth()-margin,y-4);
+  rows.forEach(row=>writeRow(row));
   if (window.TrackEdDownload) {
     const dataUri = doc.output('datauristring');
     window.TrackEdDownload.postMessage(JSON.stringify({filename, dataUri}));
@@ -1980,13 +1823,12 @@ function deleteTeacher(id,name){
    ════════════════════════════════════════ */
 function pgClasses(el){
   function render(){
-    const assignedClasses = getAssignedClasses();
     el.innerHTML=`
     <div class="page-head">
       <div><div class="page-title">Classes</div><div class="page-sub">Sections and teacher assignments</div></div>
     </div>
     <div class="g2">
-      ${assignedClasses.map(c=>{
+      ${STATE.classes.map(c=>{
         const t=STATE.teachers.find(x=>x.id===c.teacherId);
         const sts=STATE.students.filter(s=>s.grade===c.grade&&s.section===c.section&&s.status==='active');
         let sc=[];sts.forEach(s=>{const g=STATE.grades[s.id];if(g) (STATE.subjectSets[s.grade]||STATE.subjects).forEach(sub=>{const score=safeAverage(g[sub]);if(score!==null) sc.push(score);});});
@@ -1994,12 +1836,12 @@ function pgClasses(el){
         return `<div class="card">
           <div class="flex aic gap-14 mb-16">
             <div style="width:50px;height:50px;background:var(--blue-l);border-radius:12px;display:flex;align-items:center;justify-content:center">${svgIco.school.replace('fill="currentColor"','fill="var(--blue)"').replace('width="16" height="16"','width="24" height="24"')}</div>
-            <div class="f1"><div style="font-size:18px;font-weight:800;letter-spacing:-.4px">${c.grade} – ${c.section}</div>${c.year?`<div class="ts tm">SY ${c.year}</div>`:''}</div>
+            <div class="f1"><div style="font-size:18px;font-weight:800;letter-spacing:-.4px">${c.grade} – ${c.section}</div><div class="ts tm">SY ${c.year}</div></div>
           </div>
           <div class="g3 mb-14" style="text-align:center">
             <div style="padding:10px;background:var(--bg);border-radius:9px"><div style="font-size:20px;font-weight:800;color:var(--blue)">${sts.length}</div><div class="txs tm">Students</div></div>
             <div style="padding:10px;background:var(--bg);border-radius:9px"><div style="font-size:20px;font-weight:800;color:${ca?gradeColor({grade:c.grade},ca):'var(--text3)'}">${ca?gradeDisplay({grade:c.grade},ca):'–'}</div><div class="txs tm">Avg Grade</div></div>
-            <div style="padding:10px;background:var(--bg);border-radius:9px"><div style="font-size:16px;font-weight:800;color:var(--green)">${c.year||'—'}</div><div class="txs tm">School Year</div></div>
+            <div style="padding:10px;background:var(--bg);border-radius:9px"><div style="font-size:16px;font-weight:800;color:var(--green)">${c.year}</div><div class="txs tm">School Year</div></div>
           </div>
           <div class="divider"></div>
           <div class="flex aic gap-10">
@@ -2100,9 +1942,6 @@ function pgGrades(el){
       .sort((a,b)=>Number(a.match(/\d+/)?.[0]||0)-Number(b.match(/\d+/)?.[0]||0));
     if (isAdmin && !gradeLevels.includes(activeGrade)) activeGrade = gradeLevels[0] || null;
     const visibleStudents = isAdmin ? students.filter(student=>student.grade===activeGrade) : students;
-    const gradeLevel = isAdmin ? activeGrade : visibleStudents[0]?.grade || STATE.currentUser.grade;
-    const isGrade1 = gradeLevel === 'Grade 1';
-    const isGrade1Final = isGrade1 && activeQ === 3;
     const displaySubjects = isAdmin
       ? STATE.subjectSets[activeGrade] || STATE.subjects
       : visibleStudents.length ? subjectsForStudent(visibleStudents[0]) : STATE.subjects;
@@ -2123,10 +1962,8 @@ function pgGrades(el){
 </div>
       ${isTeacher
         ? `<div class="page-actions">
-            ${activeQ < 3 ? `<button class="btn btn-secondary" onclick="resetGrades()">Reset</button>` : ''}
-            ${isGrade1Final
-              ? `<button class="btn btn-primary" onclick="saveFinalGrades()">💾 Save Observation</button>`
-              : activeQ < 3 ? `<button class="btn btn-primary" onclick="saveGrades()">💾 Save Grades</button>` : ''}
+            <button class="btn btn-secondary" onclick="resetGrades()">Reset</button>
+            <button class="btn btn-primary" onclick="saveGrades()">💾 Save Grades</button>
            </div>`
         : ''}
     </div>
@@ -2135,50 +1972,37 @@ function pgGrades(el){
     </div>`:''}
     <div class="tab-bar">
       ${STATE.quarters.map((q,i)=>
-        `<button class="tab-btn ${i===activeQ?'active':''}" data-qi="${i}">${q==='Final'&&isGrade1?'GRADE':q}</button>`
+        `<button class="tab-btn ${i===activeQ?'active':''}" data-qi="${i}">${q}</button>`
       ).join('')}
     </div>
     ${isParent && students.some(student=>student.grade==='Grade 1')?`<div class="card mb-16"><details><summary>Grade 1 Performance Descriptors</summary><div class="g2 mt-12">${grade1Scale.map(level=>`<div class="flex aifs gap-10" style="padding:8px 0"><span class="badge bg-blue">${level.letter}</span><div><div class="fw6 ts">${level.name}</div><div class="txs tm mt-4">${level.description}</div></div></div>`).join('')}</div></details></div>`:''}
-    ${isGrade1Final ? `
     <div class="tbl-wrap">
-      <table>
-        <thead><tr><th>Student</th><th>GRADE</th><th>Observation</th></tr></thead>
-        <tbody>
-          ${visibleStudents.map(student=>{
-            const finalRecord=STATE.gradeDescriptions[student.id]?.Final||{};
-            const finalGrade=grade1FinalLetter(student);
-            const observation=finalRecord.description||'';
-            return `<tr>
-              <td><div class="fw6">${escapeGradeText(student.name)}</div><div class="txs tmm">${escapeGradeText(student.grade)} – ${escapeGradeText(student.section)}</div></td>
-              <td><span class="badge ${finalGrade!=='—'?'bg-blue':'bg-gray'}">${escapeGradeText(finalGrade)}</span></td>
-              <td>${isTeacher
-                ? `<textarea class="final-observation" data-final-observation="${escapeGradeText(student.id)}" maxlength="2000" aria-label="Final observation for ${escapeGradeText(student.name)}" placeholder="Teacher observation">${escapeGradeText(observation)}</textarea>`
-                : `<span class="final-observation-text">${escapeGradeText(observation||'—')}</span>`}</td>
-            </tr>`;
-          }).join('')}
-        </tbody>
-      </table>
-    </div>` : `<div class="tbl-wrap">
       <table>
         <thead>
           <tr>
             <th>Student</th>
-            ${activeQ===3
-              ? displaySubjects.map(subject=>`<th>${STATE.subjectLabels[subject]}</th>`).join('')
+            ${activeQ===4
+              ? STATE.quarters.slice(0,4).map(q=>`<th>${q}</th>`).join('')
               : displaySubjects.map(s=>`<th>${STATE.subjectLabels[s]}</th>`).join('')}
-            <th>${isGrade1?'GRADE':'Average'}</th>
+            <th>Average</th>
             <th>Remarks</th>
           </tr>
         </thead>
         <tbody>
           ${visibleStudents.map(s=>{
             const g = STATE.grades[s.id]||{};
+            const showFinal = activeQ===4;
             const applicableSubjects = new Set(subjectsForStudent(s));
-            const scores = displaySubjects.map(sub=>applicableSubjects.has(sub)
-              ? activeQ===3 ? safeAverage(g[sub]) : normalizeGradeValue(g[sub]?.[activeQ])
-              : null);
+            const scores = showFinal
+              ? STATE.quarters.slice(0,4).map((_,qi)=>
+                  averageScores(subjectsForStudent(s).map(sub=>g[sub]?.[qi]))
+                )
+              : displaySubjects.map(sub=>applicableSubjects.has(sub)
+                  ? normalizeGradeValue(g[sub]?.[activeQ])
+                  : null
+                );
             const ov = averageScores(scores) ?? 0;
-            const honors = activeQ===3 ? getHonors(ov) : null;
+            const honors = showFinal ? getHonors(ov) : null;
             return `<tr>
               <td>
                 <div class="flex aic gap-8">
@@ -2190,7 +2014,7 @@ function pgGrades(el){
                 </div>
               </td>
               ${scores.map((sc,i)=>{
-                if(activeQ===3){
+                if(showFinal){
                   return `<td><span class="badge ${sc===null?'bg-gray':gbadge(sc)}">${gradeDisplay(s,sc)}</span></td>`;
                 }
                 const sub = displaySubjects[i];
@@ -2205,13 +2029,12 @@ function pgGrades(el){
                 </td>`;
               }).join('')}
               <td><strong style="color:${gradeColor(s,ov)}">${gradeDisplay(s,ov)}</strong></td>
-              <td><span class="badge ${ov?gbadge(ov):'bg-gray'}">${s.grade==='Grade 1'?gradeDisplay(s,ov):glabel(ov)}</span>${honors?`<div class="txs mt-4" style="color:var(--gold)">${honors.icon} ${honors.label}</div>`:''}</td>
+              <td><span class="badge ${ov?gbadge(ov):'bg-gray'}">${s.grade==='Grade 1'?gradeDisplay(s,ov):glabel(ov)}</span>${isParent && s.grade==='Grade 1' && gradeDisplay(s,ov)!=='—'?`<div class="txs mt-4">${grade1Descriptor(gradeDisplay(s,ov))?.name||''}</div>`:''}${honors?`<div class="txs mt-4" style="color:var(--gold)">${honors.icon} ${honors.label}</div>`:''}</td>
             </tr>`;
           }).join('')}
         </tbody>
       </table>
-    </div>`}
-    `;
+    </div>`;
 
     el.querySelectorAll('.tab-btn[data-qi]').forEach(btn=>{
       btn.onclick=()=>{ activeQ=parseInt(btn.dataset.qi); changed={}; render(); };
@@ -2232,7 +2055,7 @@ function pgGrades(el){
     STATE.grades[sid][sub][qi]=v;
     changed[key]=true;
     inp.classList.add('changed');
-    if (STATE.currentUser.grade!=='Grade 1' && typeof checkAndSendFailingAlerts === 'function' && v>0 && v<75) {
+    if (typeof checkAndSendFailingAlerts === 'function' && v>0 && v<75) {
       const qLabel = STATE.quarters[qi] || `Q${qi+1}`;
       const sent = checkAndSendFailingAlerts(sid, sub, qLabel, v, STATE.currentUser.name);
       if (sent) {
@@ -2246,12 +2069,7 @@ function pgGrades(el){
     if(!isTeacher){ toast('Only teachers can save grades.','error'); return; }
     const studentsToSave=getStudents();
     if(typeof api!=='undefined'&&api.getToken()){
-      const gradesToSave=Object.fromEntries(studentsToSave.map(student=>[
-        student.id,
-        Object.fromEntries(Object.entries(STATE.grades[student.id]||{}).map(([subject,scores])=>[
-          subject,Array.isArray(scores)?scores.slice(0,3):[0,0,0],
-        ])),
-      ]));
+      const gradesToSave=Object.fromEntries(studentsToSave.map(student=>[student.id,STATE.grades[student.id]||{}]));
       try{
         await api.bulkUpdateGrades(gradesToSave);
       }catch(error){
@@ -2266,48 +2084,21 @@ function pgGrades(el){
 
   window.resetGrades=()=>{
     if(!isTeacher){ toast('Only teachers can reset grades.','error'); return; }
-    if(activeQ===3){ toast('Final grades are calculated from Q1–Q3.','info'); return; }
     const students=getStudents();
     students.forEach(s=>{
       if(!STATE.grades[s.id]) STATE.grades[s.id]={};
       subjectsForStudent(s).forEach(sub=>{
         if(!STATE.grades[s.id][sub]) STATE.grades[s.id][sub]=[0,0,0,0];
-        STATE.grades[s.id][sub][activeQ]=0;
+        if(activeQ===4){
+          STATE.grades[s.id][sub]=[0,0,0,0];
+        } else {
+          STATE.grades[s.id][sub][activeQ]=0;
+        }
       });
     });
     changed={};
     render();
     toast('Grades reset to zero.','info');
-  };
-
-  window.saveFinalGrades=async()=>{
-    if(!isTeacher || STATE.currentUser.grade!=='Grade 1'){
-      toast('Final letter grades and observations are only for Grade 1 teachers.','error');
-      return;
-    }
-    const descriptions={};
-    getStudents().forEach(student=>{
-      descriptions[student.id]=el.querySelector(`[data-final-observation="${student.id}"]`)?.value.trim()||'';
-    });
-    if(typeof api!=='undefined'&&api.getToken()){
-      try{
-        await api.saveGradeDescriptions('Final',descriptions);
-      }catch(error){
-        toast(error.message||'Final grades could not be saved.','error');
-        return;
-      }
-    }
-    if(!STATE.gradeDescriptions) STATE.gradeDescriptions={};
-    Object.keys(descriptions).forEach(studentId=>{
-      if(descriptions[studentId]){
-        STATE.gradeDescriptions[studentId] ||= {};
-        STATE.gradeDescriptions[studentId].Final={description:descriptions[studentId]};
-      }else if(STATE.gradeDescriptions[studentId]){
-        delete STATE.gradeDescriptions[studentId].Final;
-      }
-    });
-    toast('Observation saved. The final grade is calculated automatically.');
-    render();
   };
 
   render();
@@ -2561,45 +2352,11 @@ async function loadPhilippineHoliday(isoDate){
    ════════════════════════════════════════ */
 function pgMessages(el){
   el = el || document.getElementById('content');
-  if(window._messageRefreshTimer) clearInterval(window._messageRefreshTimer);
 
   const u = STATE.currentUser;
   let searchQ = '';
   let activePartnerId = null;
   let showArchived = false;
-  let messagePressTimer = null;
-
-  const escapeMessageHtml = value => String(value ?? '').replace(/[&<>"']/g, character => ({
-    '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;',
-  }[character]));
-
-  function getImageUrl(message){
-    const imageUrl = message.imageUrl
-      || (message.attachmentUrl && /^image\//i.test(message.attachmentMimeType || '') ? message.attachmentUrl : null);
-    if(imageUrl) return imageUrl;
-
-    const body = String(message.body || '').trim();
-    const url = body.match(/https?:\/\/[^\s<>"']+/i)?.[0]?.replace(/[),.;!?]+$/, '');
-    if(!url) return null;
-    try {
-      const path = new URL(url).pathname;
-      return /\.(?:jpe?g|png|gif|webp)$/i.test(path)
-        || /\/messages\/\d+\/image$/i.test(path)
-        ? url
-        : null;
-    } catch(e) {
-      return null;
-    }
-  }
-
-  function getMessageBody(message, imageUrl){
-    const body = String(message.body || '');
-    if(!imageUrl) return body;
-    const bodyUrl = body.match(/https?:\/\/[^\s<>"']+/i)?.[0];
-    return bodyUrl && bodyUrl.replace(/[),.;!?]+$/, '') === imageUrl
-      ? body.replace(bodyUrl, '').trim()
-      : body;
-  }
 
   function getThreads(){
     const all = STATE.messages.filter(m =>
@@ -2620,9 +2377,9 @@ function pgMessages(el){
         ? (m.toId === 'teacher'
             ? 'Ms. Maria Santos'
             : m.toId === 'admin'
-              ? m.toName || u.adminName || 'School Admin'
+              ? 'Principal Roberto Cruz'
               : STATE.parents.find(p => p.id === m.toId)?.name || m.toId)
-        : m.fromName || (m.fromRole === 'admin' ? u.adminName : null) || 'School Admin';
+        : m.fromName;
 
       if (!threadMap[partnerId]) {
         threadMap[partnerId] = {
@@ -2656,8 +2413,8 @@ function pgMessages(el){
       const q = searchQ.toLowerCase();
       threads = threads.filter(t =>
         t.partnerName.toLowerCase().includes(q) ||
-        String(t.lastMsg.subject || '').toLowerCase().includes(q) ||
-        String(t.lastMsg.body || '').toLowerCase().includes(q)
+        t.lastMsg.subject.toLowerCase().includes(q) ||
+        t.lastMsg.body.toLowerCase().includes(q)
       );
     }
 
@@ -2703,12 +2460,10 @@ function pgMessages(el){
         </div>`
       : alertHtml + threads.map(t => {
           const isMine = t.lastMsg.fromId === u.id;
-          const lastBody = getMessageBody(t.lastMsg, getImageUrl(t.lastMsg))
-            || (getImageUrl(t.lastMsg) ? '📷 Image' : t.lastMsg.attachmentName ? `📎 ${t.lastMsg.attachmentName}` : '');
           const preview =
             (isMine ? 'You: ' : '') +
-            lastBody.slice(0, 55) +
-            (lastBody.length > 55 ? '...' : '');
+            t.lastMsg.body.slice(0, 55) +
+            (t.lastMsg.body.length > 55 ? '...' : '');
 
           const isActive = t.partnerId === activePartnerId;
 
@@ -2740,10 +2495,10 @@ function pgMessages(el){
                 <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:3px">
                   <div style="font-size:14px;font-weight:${t.unread > 0 ? 700 : 600};
                     color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:65%">
-                    ${escapeMessageHtml(t.partnerName)}
+                    ${t.partnerName}
                   </div>
                   <div style="font-size:11px;color:var(--text3);flex-shrink:0">
-                    ${escapeMessageHtml(t.lastMsg.time || '')}
+                    ${t.lastMsg.time}
                   </div>
                 </div>
 
@@ -2804,12 +2559,7 @@ function pgMessages(el){
     }
 
     thread.messages.forEach(m => {
-      if (!m.read && m.toId === u.id) {
-        m.read = true;
-        if(typeof api!=='undefined'&&api.getToken()){
-          api.markRead(m.id).catch(error=>console.warn('[TrackEd] Could not mark message as read:',error.message));
-        }
-      }
+      if (!m.read && m.toId === u.id) m.read = true;
     });
 
     thread.unread = 0;
@@ -2819,30 +2569,19 @@ function pgMessages(el){
 
     const chatHTML = thread.messages.map((m, index) => {
       const isMine = m.fromId === u.id;
-      const imageUrl = getImageUrl(m);
-      const bodyHtml = escapeMessageHtml(getMessageBody(m, imageUrl)).replace(/\n/g, '<br>');
-      const attachmentHtml = imageUrl
-        ? `<div class="msg-attachment-image"><img src="${escapeMessageHtml(imageUrl)}" alt="Image attachment" loading="lazy" decoding="async"></div>`
-        : m.attachmentUrl
-          ? `<a class="msg-attachment-file" href="${escapeMessageHtml(m.attachmentUrl)}" target="_blank" rel="noopener" download="${escapeMessageHtml(m.attachmentName || 'message-attachment')}">📎 ${escapeMessageHtml(m.attachmentName || 'Download attachment')}</a>`
-          : '';
 
       return `
         <div style="display:flex;flex-direction:column;
           align-items:${isMine ? 'flex-end' : 'flex-start'};
           margin-bottom:12px;padding:0 8px">
 
-          <div class="msg-bubble-wrap" style="${isMine ? 'flex-direction:row-reverse' : ''}"
-            oncontextmenu="showMessageActions(event,${m.id},'${partnerId}')"
-            onpointerdown="startMessagePress(event,${m.id},'${partnerId}')"
-            onpointerup="cancelMessagePress()" onpointerleave="cancelMessagePress()"
-            onpointercancel="cancelMessagePress()">
-            ${!isMine ? `<div class="msg-bubble-avatar">${escapeMessageHtml(ini(m.fromName || thread.partnerName))}</div>` : ''}
+          <div class="msg-bubble-wrap" style="${isMine ? 'flex-direction:row-reverse' : ''}">
+            ${!isMine ? `<div class="msg-bubble-avatar">${ini(m.fromName || thread.partnerName)}</div>` : ''}
             <div>
               <div class="msg-bubble ${isMine ? 'outgoing' : 'incoming'}">
-              ${bodyHtml}${attachmentHtml}
+              ${m.body.replace(/\n/g, '<br>')}
               </div>
-              <div class="msg-bubble-meta" style="text-align:${isMine ? 'right' : 'left'}">${escapeMessageHtml(m.time || '')}${isMine?` · ${escapeMessageHtml(m.status||'Sent')}`:''}</div>
+              <div class="msg-bubble-meta" style="text-align:${isMine ? 'right' : 'left'}">${m.time || ''}</div>
             </div>
 
           </div>
@@ -2856,9 +2595,9 @@ function pgMessages(el){
       <div class="msg-panel-head">
         <button class="btn btn-secondary btn-xs msg-back-btn" onclick="closeMessageDetail()" aria-label="Back to messages" title="Back to messages">Back</button>
         <div class="msg-contact">
-          <div class="av av-40 av-blue">${escapeMessageHtml(ini(thread.partnerName))}</div>
+          <div class="av av-40 av-blue">${ini(thread.partnerName)}</div>
           <div>
-            <div class="msg-contact-name">${escapeMessageHtml(thread.partnerName)}</div>
+            <div class="msg-contact-name">${thread.partnerName}</div>
             <div class="msg-panel-meta">${thread.messages.length} message${thread.messages.length===1?'':'s'} in this conversation</div>
           </div>
         </div>
@@ -2873,31 +2612,16 @@ function pgMessages(el){
         ${chatHTML}
       </div>
       <div class="msg-panel-reply">
-        <label class="sr-only" for="reply-area">Reply to ${escapeMessageHtml(thread.partnerName)}</label>
+        <label class="sr-only" for="reply-area">Reply to ${thread.partnerName}</label>
         <textarea id="reply-area" placeholder="Write a reply..."></textarea>
-        <input id="reply-attachment" type="file" accept="image/*,.pdf,.doc,.docx,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document" hidden onchange="showReplyAttachment(this)">
-        <button class="btn btn-secondary msg-attach-btn" type="button" onclick="document.getElementById('reply-attachment').click()" aria-label="Attach image or document" title="Attach image or document">📎</button>
         <button class="btn btn-primary msg-send-btn" type="button" onclick="sendReply('${partnerId}')" aria-label="Send reply">Send</button>
       </div>
     `;
     detail.querySelector('#reply-area').focus();
 
-    window.showReplyAttachment = input => {
-      const file = input.files?.[0];
-      let label = detail.querySelector('.msg-selected-attachment');
-      if (!label) {
-        label = document.createElement('span');
-        label.className = 'msg-selected-attachment';
-        detail.querySelector('.msg-panel-reply').prepend(label);
-      }
-      label.textContent = file ? file.name : '';
-    };
-
     window.sendReply = function(toPartnerId){
       const txt = document.getElementById('reply-area').value.trim();
-      const fileInput = document.getElementById('reply-attachment');
-      const attachment = fileInput?.files?.[0] || null;
-      if (!txt && !attachment) return;
+      if (!txt) return;
 
       const newMsg = {
         id: STATE.nextMsgId++,
@@ -2905,77 +2629,17 @@ function pgMessages(el){
         fromId: u.id,
         fromName: u.name,
         toId: toPartnerId,
-        toRole: thread.messages.find(message => message.fromId === u.id)?.toRole
-          || thread.messages.find(message => message.fromId !== u.id)?.fromRole
-          || 'admin',
-        subject: `Re: ${thread.lastMsg.subject || 'Message'}`,
         body: txt,
         date: new Date().toISOString().split('T')[0],
         time: new Date().toLocaleTimeString('en-PH', {hour:'2-digit',minute:'2-digit'}),
-        read: false,
-        status: typeof api!=='undefined'&&api.getToken()?'Sending':'Sent',
+        read: false
       };
 
-      const deliverReply = async () => {
-        STATE.messages.unshift(newMsg);
-        updateUnreadBadge();
-        buildSidebar(u.role);
-        openThread(toPartnerId);
-        try {
-          if (typeof api !== 'undefined' && api.getToken()) {
-            const result = await api.sendMessage({
-              toRole: newMsg.toRole,
-              toId: toPartnerId,
-              subject: newMsg.subject,
-              body: txt,
-              thread: thread.lastMsg.thread || thread.lastMsg.id,
-            }, attachment);
-            newMsg.id = result.id;
-            newMsg.imageUrl = api.resolveMediaUrl(result.image_url);
-            newMsg.attachmentUrl = api.resolveMediaUrl(result.attachment_url);
-            newMsg.attachmentName = result.attachment_name || attachment?.name || null;
-          }
-          newMsg.status='Sent';
-          updateUnreadBadge();
-          buildSidebar(u.role);
-          openThread(toPartnerId);
-        } catch (error) {
-          STATE.messages=STATE.messages.filter(message=>message!==newMsg);
-          updateUnreadBadge();
-          buildSidebar(u.role);
-          openThread(toPartnerId);
-          toast(error.message || 'Message could not be sent.', 'error');
-        }
-      };
-      deliverReply();
-    };
-
-    window.showMessageActions = (event, messageId, threadPartnerId) => {
-      event?.preventDefault();
-      window.cancelMessagePress();
-      const message = STATE.messages.find(item => String(item.id) === String(messageId));
-      if (!message) return;
-      const canEdit = String(message.fromId) === String(u.id);
-      openModal(`
-        <div class="modal-header"><div class="modal-title">Message options</div><button class="modal-close" onclick="closeModal()">✕</button></div>
-        <div class="modal-body"><p class="ts tm">Choose an action for this message.</p></div>
-        <div class="modal-footer">
-          <button class="btn btn-secondary" onclick="closeModal()">Cancel</button>
-          ${canEdit ? `<button class="btn btn-secondary" onclick="editMessage(${message.id},'${threadPartnerId}')">Edit</button>` : ''}
-          <button class="btn btn-danger" onclick="deleteMessage(${message.id},'${threadPartnerId}')">Delete</button>
-        </div>`);
-    };
-    window.startMessagePress = (event, messageId, threadPartnerId) => {
-      if (event.pointerType === 'mouse') return;
-      window.cancelMessagePress();
-      messagePressTimer = setTimeout(() => {
-        messagePressTimer = null;
-        window.showMessageActions(null, messageId, threadPartnerId);
-      }, 550);
-    };
-    window.cancelMessagePress = () => {
-      if (messagePressTimer) clearTimeout(messagePressTimer);
-      messagePressTimer = null;
+      STATE.messages.unshift(newMsg);
+      updateUnreadBadge();
+      buildSidebar(u.role);
+      closeModal();
+      setTimeout(() => openThread(toPartnerId), 100);
     };
   }
 
@@ -2993,41 +2657,11 @@ function pgMessages(el){
     openThread(partnerId);
   };
 
-  window.editMessage = function(messageId, partnerId){
-    const message = STATE.messages.find(item => String(item.id) === String(messageId));
-    if (!message || String(message.fromId) !== String(u.id)) return;
-    closeModal();
-    const initialBody = escapeMessageHtml(message.body);
-    openModal(`
-      <div class="modal-header"><div class="modal-title">Edit message</div><button class="modal-close" onclick="closeModal()">✕</button></div>
-      <div class="modal-body"><label class="sr-only" for="edit-message-body">Message</label><textarea id="edit-message-body" style="width:100%;min-height:120px">${initialBody}</textarea></div>
-      <div class="modal-footer"><button class="btn btn-secondary" onclick="closeModal()">Cancel</button><button class="btn btn-primary" onclick="saveMessageEdit(${message.id},'${partnerId}')">Save</button></div>`);
-  };
-  window.saveMessageEdit = async function(messageId, partnerId){
-    const message = STATE.messages.find(item => String(item.id) === String(messageId));
-    const body = document.getElementById('edit-message-body')?.value.trim();
-    if (!message || body === undefined) { toast('Message could not be updated.', 'error'); return; }
-    try {
-      if (typeof api !== 'undefined' && api.getToken()) await api.updateMessage(messageId, body);
-      message.body = body;
-      closeModal();
-      openThread(partnerId);
-      toast('Message updated.');
-    } catch (error) {
-      toast(error.message || 'Message could not be updated.', 'error');
-    }
-  };
   window.deleteMessage = function(messageId, partnerId){
-    closeModal();
-    showConfirm('Delete Message','Permanently delete this message?',async()=>{
-      try {
-        if (typeof api !== 'undefined' && api.getToken()) await api.deleteMessage(messageId);
-        STATE.messages = STATE.messages.filter(message => String(message.id) !== String(messageId));
-        toast('Message deleted.');
-        openThread(partnerId);
-      } catch (error) {
-        toast(error.message || 'Message could not be deleted.', 'error');
-      }
+    showConfirm('Delete Message','Permanently delete this message?',()=>{
+      STATE.messages = STATE.messages.filter(message => message.id !== messageId);
+      toast('Message deleted.');
+      openThread(partnerId);
     });
   };
 
@@ -3108,54 +2742,23 @@ function pgMessages(el){
   }
 
   render();
-  window._messageRefreshTimer=setInterval(async()=>{
-    if(STATE.activeNav!=='messages'||!STATE.currentUser||String(STATE.currentUser.id)!==String(u.id)||typeof api==='undefined'||!api.getToken()) return;
-    try{
-      const currentMessages=STATE.messages;
-      const updatedMessages=_mapMessages(await api.getMessages());
-      const currentPending=currentMessages.filter(message=>message.status==='Sending');
-      const currentAlerts=currentMessages.filter(message=>message.isAlert&&
-        !updatedMessages.some(updated=>String(updated.id)===String(message.id)));
-      const previousPartnerCount=activePartnerId
-        ? currentMessages.filter(message=>message.fromId===activePartnerId||message.toId===activePartnerId).length
-        : 0;
-      STATE.messages=[...currentPending,...currentAlerts,...updatedMessages];
-      updateUnreadBadge();
-      renderThreadRows();
-      if(activePartnerId){
-        const nextPartnerCount=STATE.messages.filter(message=>message.fromId===activePartnerId||message.toId===activePartnerId).length;
-        if(nextPartnerCount!==previousPartnerCount){
-          const draft=document.getElementById('reply-area')?.value||'';
-          openThread(activePartnerId);
-          const reply=document.getElementById('reply-area');
-          if(reply){reply.value=draft;reply.focus();}
-        }
-      }
-    }catch(error){
-      console.warn('[TrackEd] Could not refresh messages:',error.message);
-    }
-  },15000);
 }
 
 function openComposeModal(){
   const u=STATE.currentUser;
-  const adminOption=`<option value="admin|admin">${escapeAssignmentText(u.adminName||'School Admin')} (Admin)</option>`;
   const toOptions = u.role==='teacher'?
-    `<option value="">-- Select recipient --</option>${adminOption}
-     ${STATE.parents.filter(p=>(p.children||[]).some(cid=>STATE.students.find(s=>s.id===cid&&s.section===u.section&&s.grade===u.grade))).map(p=>`<option value="parent|${escapeAssignmentText(p.id)}">Parent: ${escapeAssignmentText(p.name)}</option>`).join('')}`
+    `<option value="">-- Select recipient --</option>
+     <option value="admin|admin">Principal Roberto Cruz (Admin)</option>
+     ${STATE.parents.filter(p=>p.children.some(cid=>STATE.students.find(s=>s.id===cid&&s.section===u.section&&s.grade===u.grade))).map(p=>`<option value="parent|${p.id}">Parent: ${p.name}</option>`).join('')}`
     :u.role==='parent'?
-    `<option value="">-- Select recipient --</option>${adminOption}
-     ${(()=>{
-       const children=STATE.students.filter(student=>student.parentId===u.id);
-       const teachers=STATE.teachers.filter(teacher=>children.some(student=>teacher.grade===student.grade&&teacher.section===student.section));
-       return teachers.map(teacher=>`<option value="teacher|${escapeAssignmentText(teacher.id)}">${escapeAssignmentText(teacher.name)} (Teacher)</option>`).join('');
-     })()}`
+    `<option value="teacher|teacher">Ms. Maria Santos (Teacher)</option>
+     <option value="admin|admin">Principal Roberto Cruz (Admin)</option>`
     :`<option value="">-- Select recipient --</option>
-     ${STATE.teachers.map(t=>`<option value="teacher|${escapeAssignmentText(t.id)}">${escapeAssignmentText(t.name)} (Teacher)</option>`).join('')}
-     ${STATE.parents.map(parent=>`<option value="parent|${escapeAssignmentText(parent.id)}">Parent: ${escapeAssignmentText(parent.name)}</option>`).join('')}`;
+     ${STATE.teachers.map(t=>`<option value="teacher|${t.id}">${t.name} (Teacher)</option>`).join('')}
+     <option value="all|all">All Teachers (Broadcast)</option>`;
 
   const studentOptions = u.role!=='parent'?
-    `<option value="">-- None --</option>${STATE.students.map(s=>`<option value="${escapeAssignmentText(s.id)}">${escapeAssignmentText(s.name)} – ${escapeAssignmentText(s.grade)} ${escapeAssignmentText(s.section)}</option>`).join('')}`:'';
+    `<option value="">-- None --</option>${STATE.students.map(s=>`<option value="${s.id}">${s.name} – ${s.grade} ${s.section}</option>`).join('')}`:'';
 
   openModal(`
   <div class="modal-header"><div class="modal-title">Compose Message</div><button class="modal-close" onclick="closeModal()">✕</button></div>
@@ -3165,7 +2768,6 @@ function openComposeModal(){
       ${u.role!=='parent'?`<div class="fg"><label>Regarding Student (optional)</label><select id="cm-sid">${studentOptions}</select></div>`:''}
       <div class="fg"><label>Subject*</label><input id="cm-sub" placeholder="Message subject"></div>
       <div class="fg"><label>Message*</label><textarea id="cm-body" placeholder="Write your message here..." style="min-height:120px"></textarea></div>
-      <div class="fg"><label for="cm-attachment">Attach image, PDF, or Word document (max 5 MB)</label><input id="cm-attachment" type="file" accept="image/*,.pdf,.doc,.docx,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document"></div>
     </div>
   </div>
   <div class="modal-footer"><button class="btn btn-secondary" onclick="closeModal()">Cancel</button><button class="btn btn-primary" onclick="sendCompose()">Send Message</button></div>`);
@@ -3176,10 +2778,9 @@ async function sendCompose(){
   const toVal=document.getElementById('cm-to')?.value;
   const sub=document.getElementById('cm-sub')?.value.trim();
   const body=document.getElementById('cm-body')?.value.trim();
-  const attachment=document.getElementById('cm-attachment')?.files?.[0]||null;
   const sid=document.getElementById('cm-sid')?.value||null;
   if(!toVal){ toast('Please select a recipient.','error'); return; }
-  if(!sub||(!body&&!attachment)){ toast('Add a subject and either a message or attachment.','error'); return; }
+  if(!sub||!body){ toast('Subject and message are required.','error'); return; }
   const [toRole,toId]=toVal?toVal.split('|'):['',''];
   const newMsg={
     id:STATE.nextMsgId++,
@@ -3190,17 +2791,11 @@ async function sendCompose(){
     time:new Date().toLocaleTimeString('en-PH',{hour:'2-digit',minute:'2-digit'}),
     read:false,studentId:sid,thread:null
   };
-  newMsg.status=typeof api!=='undefined'&&api.getToken()?'Sending':'Sent';
   let delivery='local';
   if(typeof api!=='undefined'&&api.getToken()){
-    toast('Sending message…','info');
     try{
-      const result=await api.sendMessage({toRole,toId,subject:sub,body,studentId:sid},attachment);
+      const result=await api.sendMessage({toRole,toId,subject:sub,body,studentId:sid});
       newMsg.id=result.id||newMsg.id;
-      newMsg.imageUrl=api.resolveMediaUrl(result.image_url);
-      newMsg.attachmentUrl=api.resolveMediaUrl(result.attachment_url);
-      newMsg.attachmentName=result.attachment_name||attachment?.name||null;
-      newMsg.status='Sent';
       delivery=result.delivery||'in_app';
     }catch(error){
       toast(error.message||'Message could not be sent.','error');
@@ -3219,7 +2814,7 @@ async function sendCompose(){
 function pgAnnouncements(el){
   const isAdmin=STATE.currentUser.role==='admin';
   const isTeacher=STATE.currentUser.role==='teacher';
-  const canPost = isAdmin || isTeacher;
+  const canPost = isTeacher;
   const catIcons = {academic:'📚',event:'📅',holiday:'🎉',general:'📌'};
   window._annFilterCat = window._annFilterCat || 'all';
   function render(){
@@ -3245,7 +2840,7 @@ function pgAnnouncements(el){
               <span class="badge bg-gray">${catIcons[a.category||'general']||'📌'} ${(a.category||'general').charAt(0).toUpperCase()+(a.category||'general').slice(1)}</span>
               <span class="badge ${a.audience==='all'?'bg-blue':'bg-amber'}">${a.audience==='all'?'Everyone':'Teachers Only'}</span>
             </div>
-            ${a.canManage===true?`<div class="flex gap-8" style="flex-wrap:wrap"><button class="btn btn-secondary btn-xs" onclick="event.stopPropagation();openEditAnnouncementModal(${a.id})">Edit</button><button class="btn btn-danger btn-xs" onclick="event.stopPropagation();deleteAnnouncement(${a.id},'${a.title.replace(/'/g,"\\'")}')">Delete</button></div>`:''}
+            ${canPost?`<div class="flex gap-8" style="flex-wrap:wrap"><button class="btn btn-secondary btn-xs" onclick="event.stopPropagation();openEditAnnouncementModal(${a.id})">Edit</button><button class="btn btn-danger btn-xs" onclick="event.stopPropagation();deleteAnnouncement(${a.id},'${a.title.replace(/'/g,"\\'")}')">Delete</button></div>`:''}
           </div>
           <div style="font-size:17px;font-weight:800;letter-spacing:-.3px;margin-bottom:4px;overflow-wrap:break-word;word-break:break-word">${a.title}</div>
           <div class="txs tmm mb-10">By ${a.author} &nbsp;·&nbsp; ${a.date}</div>
@@ -3290,8 +2885,7 @@ function openAddAnnouncementModal(){
   <div class="modal-footer"><button class="btn btn-secondary" onclick="closeModal()">Cancel</button><button class="btn btn-primary" onclick="saveAnnouncement()">Post Announcement</button></div>`);
 }
 
-async function saveAnnouncement(){
-  if(!['admin','teacher'].includes(STATE.currentUser.role)){ toast('Only admins and teachers can post announcements.','error'); return; }
+function saveAnnouncement(){
   const ti=document.getElementById('an-ti')?.value.trim();
   const bo=document.getElementById('an-bo')?.value.trim();
   const au=document.getElementById('an-au')?.value;
@@ -3299,28 +2893,23 @@ async function saveAnnouncement(){
   const cat=document.getElementById('an-cat')?.value;
   const pin=document.getElementById('an-pin')?.value==='1';
   if(!ti||!bo){ toast('Title and message are required.','error'); return; }
-  const payload={title:ti,body:bo,audience:au,priority:pr,category:cat,pinned:pin};
-  try{
-    const saved=typeof api!=='undefined'&&api.getToken()
-      ? await api.addAnnouncement(payload)
-      : {id:STATE.nextAnnId++,...payload,date:new Date().toISOString().split('T')[0],author:STATE.currentUser.name,authorRole:STATE.currentUser.role,canManage:true};
-    STATE.announcements.unshift(typeof _mapAnnouncements==='function'?_mapAnnouncements([saved])[0]:saved);
-  }catch(error){
-    toast(error.message||'Announcement could not be posted.','error');
-    return;
-  }
+  STATE.announcements.unshift({
+    id:STATE.nextAnnId++,title:ti,body:bo,
+    date:new Date().toISOString().split('T')[0],
+    audience:au,priority:pr,category:cat,pinned:pin,
+    author:STATE.currentUser.name,authorRole:STATE.currentUser.role
+  });
   closeModal(); toast('Announcement posted!'); window._annFilterCat='all'; nav('announcements');
 }
 
 function openEditAnnouncementModal(id){
   const a=STATE.announcements.find(x=>x.id===id); if(!a) return;
-  if(a.canManage!==true){ toast('You can only edit announcements you posted.','error'); return; }
   openModal(`
   <div class="modal-header"><div class="modal-title">Edit Announcement</div><button class="modal-close" onclick="closeModal()">✕</button></div>
   <div class="modal-body">
     <div class="form-grid">
-      <div class="fg"><label>Title*</label><input id="ean-ti" value="${escapeAssignmentText(a.title)}"></div>
-      <div class="fg"><label>Message*</label><textarea id="ean-bo" style="min-height:100px">${escapeAssignmentText(a.body)}</textarea></div>
+      <div class="fg"><label>Title*</label><input id="ean-ti" value="${a.title.replace(/"/g,'&quot;')}"></div>
+      <div class="fg"><label>Message*</label><textarea id="ean-bo" style="min-height:100px">${a.body}</textarea></div>
       <div class="form-grid form-row-2">
         <div class="fg"><label>Audience</label><select id="ean-au"><option value="all" ${a.audience==='all'?'selected':''}>Everyone</option><option value="teacher" ${a.audience==='teacher'?'selected':''}>Teachers Only</option><option value="parent" ${a.audience==='parent'?'selected':''}>Parents Only</option></select></div>
         <div class="fg"><label>Priority</label><select id="ean-pr"><option value="normal" ${a.priority==='normal'?'selected':''}>Normal</option><option value="high" ${a.priority==='high'?'selected':''}>Important</option></select></div>
@@ -3332,42 +2921,21 @@ function openEditAnnouncementModal(id){
   <div class="modal-footer"><button class="btn btn-secondary" onclick="closeModal()">Cancel</button><button class="btn btn-primary" onclick="updateAnnouncement(${id})">Save Changes</button></div>`);
 }
 
-async function updateAnnouncement(id){
+function updateAnnouncement(id){
   const a=STATE.announcements.find(x=>x.id===id); if(!a) return;
-  if(a.canManage!==true){ toast('You can only edit announcements you posted.','error'); return; }
-  const payload={
-    title:document.getElementById('ean-ti')?.value.trim(),
-    body:document.getElementById('ean-bo')?.value.trim(),
-    audience:document.getElementById('ean-au')?.value,
-    priority:document.getElementById('ean-pr')?.value,
-    category:document.getElementById('ean-cat')?.value,
-    pinned:document.getElementById('ean-pin')?.value==='1',
-  };
-  if(!payload.title||!payload.body){toast('Title and message are required.','error');return;}
-  try{
-    const updated=typeof api!=='undefined'&&api.getToken()?await api.updateAnnouncement(id,payload):{...a,...payload};
-    const index=STATE.announcements.findIndex(item=>String(item.id)===String(id));
-    if(index>=0) STATE.announcements[index]=
-      typeof _mapAnnouncements==='function'?_mapAnnouncements([updated])[0]:updated;
-  }catch(error){
-    toast(error.message||'Announcement could not be updated.','error');
-    return;
-  }
+  a.title=document.getElementById('ean-ti')?.value.trim()||a.title;
+  a.body=document.getElementById('ean-bo')?.value.trim()||a.body;
+  a.audience=document.getElementById('ean-au')?.value||a.audience;
+  a.priority=document.getElementById('ean-pr')?.value||a.priority;
+  a.category=document.getElementById('ean-cat')?.value||a.category;
+  a.pinned=document.getElementById('ean-pin')?.value==='1';
   closeModal(); toast('Announcement updated!'); if(typeof window._annRerender==='function')window._annRerender(); else nav('announcements');
 }
 
 function deleteAnnouncement(id,title){
-  const announcement=STATE.announcements.find(a=>a.id===id);
-  if(announcement?.canManage!==true){ toast('You can only delete announcements you posted.','error'); return; }
-  showConfirm('Delete Announcement',`Remove "<strong>${escapeAssignmentText(title)}</strong>"?`,async()=>{
-    try{
-      if(typeof api!=='undefined'&&api.getToken()) await api.deleteAnnouncement(id);
-      STATE.announcements=STATE.announcements.filter(a=>String(a.id)!==String(id));
-      toast('Announcement deleted.');
-      if(typeof window._annRerender==='function')window._annRerender(); else nav('announcements');
-    }catch(error){
-      toast(error.message||'Announcement could not be deleted.','error');
-    }
+  showConfirm('Delete Announcement',`Remove "<strong>${title}</strong>"?`,()=>{
+    const idx=STATE.announcements.findIndex(a=>a.id===id);
+    if(idx>=0){ STATE.announcements.splice(idx,1); toast('Announcement deleted.'); if(typeof window._annRerender==='function')window._annRerender(); else nav('announcements'); }
   });
 }
 
@@ -3525,21 +3093,14 @@ function pgProfile(el){
   const teacherStudents = u.role==='teacher' ? STATE.students.filter(s=>s.section===u.section && s.grade===u.grade && s.status==='active') : [];
   const classGrades = teacherStudents.flatMap(s=>{ const g = STATE.grades[s.id]; return g ? subjects.map(sub=>safeAverage(g[sub])).filter(score=>score!==null) : []; });
   const classAvg = averageScores(classGrades) ?? 0;
-  const isGrade1Teacher = u.grade === 'Grade 1';
-  const lowPerformers = teacherStudents.filter(s=>{
-    const g=STATE.grades[s.id];
-    return g&&(STATE.subjectSets[s.grade]||subjects).some(sub=>{
-      const score=safeAverage(g[sub]);
-      return score!==null&&(isGrade1Teacher?['D','E'].includes(gradeDisplay(s,score)):score<75);
-    });
-  }).length;
+  const lowPerformers = teacherStudents.filter(s=>{ const g = STATE.grades[s.id]; return g && subjects.some(sub=>{const score=safeAverage(g[sub]);return score!==null&&score<75;}); }).length;
   const teacherAttendance = teacherStudents.length ? Math.round(teacherStudents.reduce((sum,s)=>{ const at = STATE.attendance[s.id]; return sum + (at?.total ? at.present/at.total : 0); },0)/teacherStudents.length * 100) : 0;
   const childGrades = child ? STATE.grades[child.id] : null;
   const childAvg = childGrades && child ? overallAvg(childGrades,STATE.subjectSets[child.grade]||subjects) : 0;
   const childAttendance = child ? (()=>{ const at=STATE.attendance[child.id]; return at?.total ? Math.round(at.present/at.total*100) : 0; })() : 0;
   const schoolStudents = u.role==='admin' ? STATE.students.filter(s=>s.status==='active').length : 0;
   const schoolTeachers = u.role==='admin' ? STATE.teachers.length : 0;
-  const schoolClasses = u.role==='admin' ? getAssignedClasses().length : 0;
+  const schoolClasses = u.role==='admin' ? STATE.classes.length : 0;
   const unreadMessages = STATE.messages.filter(m=>!m.read).length;
   const featureContent = u.role==='teacher' ? `
       <div class="profile-feature-head">
@@ -3550,7 +3111,7 @@ function pgProfile(el){
         <div class="profile-meta-item"><div class="profile-meta-label">Students</div><div class="profile-meta-value">${teacherStudents.length}</div></div>
         <div class="profile-meta-item"><div class="profile-meta-label">Class Average</div><div class="profile-meta-value">${classAvg}%</div></div>
         <div class="profile-meta-item"><div class="profile-meta-label">Attendance</div><div class="profile-meta-value">${teacherAttendance}%</div></div>
-        <div class="profile-meta-item"><div class="profile-meta-label">${isGrade1Teacher?'Needs Support':'Below Target'}</div><div class="profile-meta-value">${lowPerformers}</div></div>
+        <div class="profile-meta-item"><div class="profile-meta-label">Below Target</div><div class="profile-meta-value">${lowPerformers}</div></div>
       </div>
       <div class="profile-actions"><button class="btn btn-secondary btn-sm" onclick="nav('grades')">Grade Entry</button><button class="btn btn-primary btn-sm" onclick="nav('attendance')">Attendance</button><button class="btn btn-secondary btn-sm" onclick="nav('ranking')">🏆 Ranking</button></div>
     ` : u.role==='parent' ? `
@@ -3734,7 +3295,7 @@ function pgReports(el){
 
   <div class="g2">
     <div class="card">
-      <div class="card-header"><div class="card-title" style="margin:0">Top Performers</div><span class="badge bg-green">Ranked by ${grade1Cohort?'grade':'average'}</span></div>
+      <div class="card-header"><div class="card-title" style="margin:0">Top Performers</div><span class="badge bg-green">Ranked by average</span></div>
       ${sorted.slice(0,5).map((item,i)=>`
         <div class="flex aic gap-12" style="padding:10px 0;border-bottom:1px solid var(--border)">
           <div style="width:28px;height:28px;border-radius:50%;background:${i===0?'#C79800':i===1?'#C0C0C0':i===2?'#CD7F32':'var(--surface2)'};display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:800;color:${i<3?'#fff':'var(--text2)'};flex-shrink:0">${i+1}</div>
@@ -3744,7 +3305,7 @@ function pgReports(el){
     </div>
 
     <div class="card">
-      <div class="card-header"><div class="card-title" style="margin:0">${grade1Cohort?'Subject Grades':'Subject Averages'}</div></div>
+      <div class="card-header"><div class="card-title" style="margin:0">Subject Averages</div></div>
       ${STATE.subjects.map(sub=>{
         let vals=[];myStudents.forEach(s=>{const g=STATE.grades[s.id];const score=g?safeAverage(g[sub]):null;if(score!==null) vals.push(score);});
         const sa=averageScores(vals) ?? 0;
@@ -3752,53 +3313,33 @@ function pgReports(el){
         return `<div class="prog-wrap">
           <div class="prog-top"><span class="ts fw6">${STATE.subjectLabels[sub]}</span><span class="badge ${gbadge(sa)}">${shownAverage}</span></div>
           <div class="prog-track"><div class="prog-fill" style="width:${sa}%;background:${gcol(sa)}"></div></div>
-          ${grade1Cohort?'':`<div class="txs tmm">${glabel(sa)}</div>`}
+          <div class="txs tmm">${grade1Cohort?grade1Descriptor(shownAverage)?.name:glabel(sa)}</div>
         </div>`;
       }).join('')}
     </div>
   </div>`;
 
   window.downloadClassPerformancePDF = function(){
-    const gradeLevels=[...new Set(myStudents.map(student=>student.grade))]
-      .sort((a,b)=>Number(a.match(/\d+/)?.[0]||0)-Number(b.match(/\d+/)?.[0]||0));
-    const sections=gradeLevels.map(grade=>{
-      const cohort=sorted.filter(item=>item.grade===grade);
-      const subjects=STATE.subjectSets[grade]||STATE.subjects;
-      const isGrade1=grade==='Grade 1';
-      const headers=['Rank','Name','LRN',...subjects.map(subject=>STATE.subjectLabels[subject]),isGrade1?'Grade':'General Average'];
-      if(isGrade1) headers.push('Observation');
-      else headers.push('Descriptor','Honors');
-      const rows=cohort.map((item,index)=>{
-        const student=STATE.students.find(candidate=>candidate.id===item.id);
-        const grades=STATE.grades[item.id]||{};
-        const subjectGrades=subjects.map(subject=>gradeDisplay(student,safeAverage(grades[subject]||[])));
-        const finalGrade=isGrade1?grade1FinalLetter(student):gradeDisplay(student,item.ov);
-        const row=[index+1,item.name,student?.lrn||'',...subjectGrades,finalGrade];
-        if(isGrade1) row.push(STATE.gradeDescriptions[student?.id]?.Final?.description||'');
-        else row.push(glabel(item.ov),getHonors(item.ov)?.label||'');
-        return row;
-      });
-      return {title:grade,headers,rows};
+    const header=['Rank','Name','LRN',...STATE.subjects.map(s=>STATE.subjectLabels[s]),'General Average','Descriptor','Honors'];
+    const rows=[header];
+    sorted.forEach((item,i)=>{
+      const s = STATE.students.find(x=>x.id===item.id);
+      const g = STATE.grades[item.id]||{};
+      const h = getHonors(item.ov);
+      rows.push([i+1, item.name, s?.lrn||'', ...STATE.subjects.map(sub=>gradeDisplay(s,avg(g[sub]||[]))), gradeDisplay(s,item.ov), s?.grade==='Grade 1'?grade1Descriptor(gradeDisplay(s,item.ov))?.name:glabel(item.ov), h?h.label:'']);
     });
-    if(!sections.length){toast('There are no student records to include in this report.','info');return;}
-    downloadPdf('class_performance.pdf','Class Performance Report',null,null,sections);
+    downloadPdf('class_performance.pdf','Class Performance Report',header,rows);
   };
 
   window.downloadAttendancePDF = function(){
-    const gradeLevels=[...new Set(myStudents.map(student=>student.grade))]
-      .sort((a,b)=>Number(a.match(/\d+/)?.[0]||0)-Number(b.match(/\d+/)?.[0]||0));
-    const headers=['Name','Present','Absent','Late','Half-day','Total Days','Rate %'];
-    const sections=gradeLevels.map(grade=>({
-      title:grade,
-      headers,
-      rows:myStudents.filter(student=>student.grade===grade).map(student=>{
-        const attendance=STATE.attendance[student.id]||{present:0,absent:0,late:0,total:0};
-        const rate=attendance.total?Math.round(attendance.present/attendance.total*100):0;
-        return [student.name,attendance.present,attendance.absent,attendance.late,attendance.half_day||0,attendance.total,`${rate}%`];
-      }),
-    }));
-    if(!sections.length){toast('There are no student records to include in this report.','info');return;}
-    downloadPdf('attendance_report.pdf','Attendance Report',null,null,sections);
+    const header=['Name','Present','Absent','Late','Half-day','Total Days','Rate %'];
+    const rows=[header];
+    myStudents.forEach(s=>{
+      const at = STATE.attendance[s.id]||{present:0,absent:0,late:0,total:0};
+      const rate = at.total?Math.round(at.present/at.total*100):0;
+      rows.push([s.name, at.present, at.absent, at.late, at.half_day||0, at.total, rate+'%']);
+    });
+    downloadPdf('attendance_report.pdf','Attendance Report',header,rows);
   };
 }
 
@@ -3926,7 +3467,7 @@ function pgRanking(el){
   el.innerHTML = `
   <div class="page-head"><div><div class="page-title">School Ranking 🏆</div><div class="page-sub">Click on a class to view its full rankings</div></div></div>
   <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:16px">
-    ${getAssignedClasses().map(c=>{
+    ${STATE.classes.map(c=>{
       const t=STATE.teachers.find(x=>x.id===c.teacherId);
       const clsStudents = allActive.filter(s=>s.grade===c.grade&&s.section===c.section);
       const avgs = clsStudents.map(s=>studentAvg(s.id)).filter(v=>v>0);
@@ -3969,7 +3510,7 @@ function pgReportCard(el){
     const studentSubjects = STATE.subjectSets[s.grade] || STATE.subjects;
     const gradesForStudent = studentSubjects.map(sub => safeAverage(g[sub] || []));
     const ov = averageScores(gradesForStudent);
-    const honors = s.grade === 'Grade 1' ? null : ov !== null ? getHonors(ov) : null;
+    const honors = ov !== null ? getHonors(ov) : null;
 
     el.innerHTML = `
     <div class="page-head">
@@ -4006,25 +3547,20 @@ function pgReportCard(el){
       </div>
       <div class="rc-section-title" style="margin-top:16px">LEARNER'S ACADEMIC PROGRESS REPORT</div>
       <table class="rc-table">
-        <thead><tr><th rowspan="2">Learning Area</th><th colspan="3">Quarter</th>${s.grade==='Grade 1'?'':`<th rowspan="2">Final Grade</th><th rowspan="2">Descriptor</th>`}</tr><tr><th>Q1</th><th>Q2</th><th>Q3</th></tr></thead>
+        <thead><tr><th rowspan="2">Learning Area</th><th colspan="4">Quarter</th><th rowspan="2">Final Grade</th><th rowspan="2">Descriptor</th></tr><tr><th>Q1</th><th>Q2</th><th>Q3</th><th>Q4</th></tr></thead>
         <tbody>
           ${STATE.subjects.map(sub=>{
-            const scores = Array.isArray(g[sub]) ? g[sub].slice(0,3) : [0,0,0];
+            const scores = Array.isArray(g[sub]) ? g[sub] : [0,0,0,0];
             const fin = safeAverage(scores);
             const finalLetter=fin!==null?gradeDisplay(s,fin):'—';
             const descriptor=s.grade==='Grade 1'?grade1Descriptor(finalLetter):null;
-            return `<tr><td class="rc-subject">${STATE.subjectLabels[sub]}</td>${scores.map(sc=>`<td class="rc-score" style="${Number.isFinite(sc)&&sc>0&&sc<75?'color:var(--red);font-weight:700':Number.isFinite(sc)&&sc>=90?'color:var(--green);font-weight:700':''}">${Number.isFinite(sc)&&sc>0 ? gradeDisplay(s,sc) : '—'}</td>`).join('')}${s.grade==='Grade 1'?'':`<td class="rc-final" style="color:${fin !== null ? gcol(fin) : 'var(--text3)'}">${fin !== null ? finalLetter : '—'}</td><td class="rc-desc">${fin !== null ? glabel(fin) : '—'}</td>`}</tr>`;
+            return `<tr><td class="rc-subject">${STATE.subjectLabels[sub]}</td>${scores.map(sc=>`<td class="rc-score" style="${Number.isFinite(sc)&&sc>0&&sc<75?'color:var(--red);font-weight:700':Number.isFinite(sc)&&sc>=90?'color:var(--green);font-weight:700':''}">${Number.isFinite(sc)&&sc>0 ? gradeDisplay(s,sc) : '—'}</td>`).join('')}<td class="rc-final" style="color:${fin !== null ? gcol(fin) : 'var(--text3)'}">${fin !== null ? finalLetter : '—'}</td><td class="rc-desc">${fin !== null ? (descriptor?.name||glabel(fin)) : '—'}</td></tr>`;
           }).join('')}
-          ${s.grade==='Grade 1'?'':`<tr class="rc-total-row"><td class="rc-subject">General Average</td>
-            ${[0,1,2].map(qi=>{ const vals=studentSubjects.map(sub => Number.isFinite(g[sub]?.[qi]) && g[sub][qi] > 0 ? g[sub][qi] : null); const qa = averageScores(vals); return `<td class="rc-score" style="color:${qa !== null ? gcol(qa) : 'var(--text3)'}">${qa !== null ? gradeDisplay(s,qa) : '—'}</td>`; }).join('')}
-            <td class="rc-final" style="font-size:16px;color:${ov !== null ? gcol(ov) : 'var(--text3)'}">${ov !== null ? gradeDisplay(s,ov) : '—'}</td><td class="rc-desc">${ov !== null ? glabel(ov) : '—'}</td></tr>`}
+          <tr class="rc-total-row"><td class="rc-subject">General Average</td>
+            ${STATE.quarters.slice(0,4).map((_,qi)=>{ const vals=studentSubjects.map(sub => Number.isFinite(g[sub]?.[qi]) && g[sub][qi] > 0 ? g[sub][qi] : null); const qa = averageScores(vals); return `<td class="rc-score" style="color:${qa !== null ? gcol(qa) : 'var(--text3)'}">${qa !== null ? gradeDisplay(s,qa) : '—'}</td>`; }).join('')}
+            <td class="rc-final" style="font-size:16px;color:${ov !== null ? gcol(ov) : 'var(--text3)'}">${ov !== null ? gradeDisplay(s,ov) : '—'}</td><td class="rc-desc">${ov !== null ? (grade1Descriptor(gradeDisplay(s,ov))?.name||glabel(ov)) : '—'}</td></tr>
         </tbody>
       </table>
-      ${s.grade==='Grade 1'?(()=>{
-        const finalRecord=STATE.gradeDescriptions[s.id]?.Final||{};
-        const finalGrade=grade1FinalLetter(s);
-        return `<div class="rc-section-title" style="margin-top:16px">FINAL GRADE AND TEACHER OBSERVATION</div><div class="rc-info-grid"><div class="rc-info-row"><span class="rc-label">GRADE:</span><span class="rc-value fw7">${finalGrade}</span></div><div class="rc-info-row"><span class="rc-label">Observation:</span><span class="rc-value">${finalRecord.description||'—'}</span></div></div>`;
-      })():''}
       ${honors?`<div class="rc-honors-badge"><span style="font-size:20px">${honors.icon}</span> <strong>${honors.label}</strong> — General Average: ${ov===null?'—':gradeDisplay(s,ov)}</div>`:''}
       <div class="rc-section-title" style="margin-top:16px">ATTENDANCE SUMMARY</div>
       <table class="rc-table rc-att-table">

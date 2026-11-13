@@ -57,7 +57,6 @@ function require_auth() {
  */
 function enrich_user($user) {
     $pdo = get_db();
-    $user['account_id'] = $user['id'];
     unset($user['password']);
     if ($user['role'] === 'teacher') {
         $stmt = $pdo->prepare('SELECT grade, section FROM teachers WHERE id = ?');

@@ -280,9 +280,6 @@ class AuthController extends Controller
             'phone' => $user->phone,
             'avatar' => $user->avatar,
             'school' => $user->school,
-            'adminName' => $user->role === 'admin'
-                ? null
-                : DB::table('users')->where('role', 'admin')->orderBy('id')->value('name'),
         ];
 
         if ($user->role === 'teacher') {

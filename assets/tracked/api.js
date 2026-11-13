@@ -4,107 +4,25 @@
  * Falls back gracefully if the backend is offline (uses STATE data).
  */
 
-let API_BASE = window.TRACKED_API_BASE_URL || "https://tracked-app-api.vercel.app/api";
-let resolveApiReady;
-window.__trackedApiReady = new Promise(resolve => {
-  resolveApiReady = resolve;
-});
-if (!window.TrackEdDownload) resolveApiReady();
+const API_BASE = "https://tracked-app-api.vercel.app/api";
 
-window.setTrackEdApiBaseUrl = function(value) {
-  const parsed = new URL(value);
-  if (parsed.protocol !== "https:") throw new Error("TrackEd API URL must use HTTPS.");
-  API_BASE = value.replace(/\/+$/, "");
-  window.TRACKED_API_BASE_URL = API_BASE;
-  resolveApiReady();
-};
-
-window.__trackedActionButton = null;
-document.addEventListener("click", event => {
-  const button = event.target instanceof Element ? event.target.closest("button") : null;
-  if (!button || button.disabled) return;
-  window.__trackedActionButton = button;
-  setTimeout(() => {
-    if (window.__trackedActionButton === button) window.__trackedActionButton = null;
-  }, 0);
-}, true);
-
-function beginActionLoading(button, label) {
-  if (!button || !button.isConnected) return () => {};
-  if (!button.__trackedBusyCount) {
-    button.__trackedOriginalHtml = button.innerHTML;
-    button.__trackedOriginalDisabled = button.disabled;
-  }
-  button.__trackedBusyCount = (button.__trackedBusyCount || 0) + 1;
-  button.disabled = true;
-  button.setAttribute("aria-busy", "true");
-  button.innerHTML = `<span class="login-spinner" aria-hidden="true"></span><span>${label}</span>`;
-
-  return () => {
-    button.__trackedBusyCount = Math.max(0, button.__trackedBusyCount - 1);
-    if (button.__trackedBusyCount) return;
-    button.innerHTML = button.__trackedOriginalHtml;
-    button.disabled = button.__trackedOriginalDisabled;
-    button.removeAttribute("aria-busy");
-    delete button.__trackedOriginalHtml;
-    delete button.__trackedOriginalDisabled;
-  };
-}
-
-let _token = null;
-try {
-  const savedToken = localStorage.getItem("sg_token");
-  const sessionToken = sessionStorage.getItem("sg_token");
-  _token = savedToken || sessionToken || null;
-  if (!savedToken && sessionToken && localStorage.getItem("sg_remembered_email")) {
-    localStorage.setItem("sg_token", sessionToken);
-    sessionStorage.removeItem("sg_token");
-  }
-} catch (error) {
-  console.warn("[TrackEd] Could not restore the saved sign-in session:", error);
-}
+let _token = sessionStorage.getItem("sg_token") || null;
 
 // ── Core fetch wrapper ──────────────────────────────────────────────────────
 
 async function apiFetch(path, options = {}) {
-  await window.__trackedApiReady;
-  const actionButton = window.__trackedActionButton;
-  window.__trackedActionButton = null;
-  const method = (options.method || "GET").toUpperCase();
-  const isMutation = ["POST", "PUT", "PATCH", "DELETE"].includes(method);
-  const label = path === "/auth/login"
-    ? "Signing in…"
-    : method === "DELETE"
-      ? "Deleting…"
-      : method === "POST" && path.startsWith("/messages")
-        ? "Sending…"
-        : "Saving…";
-  const finishLoading = isMutation ? beginActionLoading(actionButton, label) : () => {};
-  try {
-    return await apiFetchRequest(path, options);
-  } finally {
-    finishLoading();
-  }
-}
-
-async function apiFetchRequest(path, options = {}) {
-  const isFormData = options.body instanceof FormData;
-  const headers = isFormData ? {} : { "Content-Type": "application/json" };
+  const headers = { "Content-Type": "application/json" };
   if (_token) headers["Authorization"] = `Bearer ${_token}`;
 
   let resp;
-  const controller = new AbortController();
-  const requestTimeout = setTimeout(() => controller.abort(), 15000);
 
   try {
     resp = await fetch(`${API_BASE}${path}`, {
       ...options,
-      signal: options.signal || controller.signal,
       headers: { ...headers, ...(options.headers || {}) },
-      body: isFormData ? options.body : options.body ? JSON.stringify(options.body) : undefined,
+      body: options.body ? JSON.stringify(options.body) : undefined,
     });
   } catch (error) {
-    clearTimeout(requestTimeout);
     console.error("TrackEd API network/CORS failure:", {
       url: `${API_BASE}${path}`,
       message: error?.message || String(error),
@@ -115,12 +33,7 @@ async function apiFetchRequest(path, options = {}) {
   }
 
   const contentType = resp.headers.get("content-type") || "";
-  let text;
-  try {
-    text = await resp.text();
-  } finally {
-    clearTimeout(requestTimeout);
-  }
+  const text = await resp.text();
 
   if (!contentType.includes("application/json")) {
     console.error("TrackEd API returned non-JSON:", {
@@ -162,46 +75,18 @@ async function checkApiAvailability() {
 }
 
 const api = {
-  resolveMediaUrl(value) {
-    if (!value) return null;
-    const url = new URL(value, API_BASE);
-    if (/\/api\/messages\/\d+\/(?:image|attachment)$/.test(url.pathname)) {
-      url.origin = new URL(API_BASE).origin;
-    }
-    return url.toString();
-  },
-
   // ── Token ─────────────────────────────────────────────────────────────────
-  setToken(t, remember = false) {
+  setToken(t) {
     _token = t;
-    try {
-      if (t && remember) {
-        localStorage.setItem("sg_token", t);
-        sessionStorage.removeItem("sg_token");
-      } else if (t) {
-        localStorage.removeItem("sg_token");
-        sessionStorage.setItem("sg_token", t);
-      } else {
-        localStorage.removeItem("sg_token");
-        sessionStorage.removeItem("sg_token");
-      }
-    } catch (error) {
-      console.warn("[TrackEd] Could not update the saved sign-in session:", error);
-      if (t) {
-        try {
-          sessionStorage.setItem("sg_token", t);
-        } catch (sessionError) {
-          console.warn("[TrackEd] Could not save the temporary sign-in session:", sessionError);
-        }
-      }
-    }
+    if (t) sessionStorage.setItem("sg_token", t);
+    else    sessionStorage.removeItem("sg_token");
   },
   getToken() { return _token; },
 
   // ── Auth ──────────────────────────────────────────────────────────────────
-  async login(email, password, remember = false) {
+  async login(email, password) {
     const data = await apiFetch("/auth/login", { method: "POST", body: { email, password } });
-    api.setToken(data.token, remember);
+    api.setToken(data.token);
     return data; // { token, user }
   },
   logout() { api.setToken(null); },
@@ -252,13 +137,6 @@ const api = {
   getGrades()                  { return apiFetch("/grades"); },
   updateGrade(sid,sub,scores)  { return apiFetch(`/grades/${sid}/${sub}`, { method:"PUT", body:{q1:scores[0],q2:scores[1],q3:scores[2],q4:scores[3]} }); },
   bulkUpdateGrades(data)       { return apiFetch("/grades/bulk", { method:"PUT", body: data }); },
-  getGradeDescriptions() { return apiFetch("/grade-descriptions"); },
-  saveGradeDescriptions(quarter, descriptions) {
-    return apiFetch("/grade-descriptions", {
-      method:"PUT",
-      body:{quarter, descriptions},
-    });
-  },
 
   // ── Attendance ────────────────────────────────────────────────────────────
   getAttendance()          { return apiFetch("/attendance"); },
@@ -266,17 +144,7 @@ const api = {
 
   // ── Messages ──────────────────────────────────────────────────────────────
   getMessages()       { return apiFetch("/messages"); },
-  sendMessage(data, attachment = null) {
-    if (!attachment) return apiFetch("/messages", { method:"POST", body: data });
-    const body = new FormData();
-    Object.entries(data).forEach(([key, value]) => {
-      if (value !== null && value !== undefined) body.append(key, String(value));
-    });
-    body.append("attachment", attachment, attachment.name);
-    return apiFetch("/messages", { method:"POST", body });
-  },
-  updateMessage(id, body) { return apiFetch(`/messages/${id}`, { method:"PATCH", body:{body} }); },
-  deleteMessage(id)      { return apiFetch(`/messages/${id}`, { method:"DELETE" }); },
+  sendMessage(data)   { return apiFetch("/messages", { method:"POST", body: data }); },
   markRead(id)        { return apiFetch(`/messages/${id}/read`, { method:"PATCH" }); },
 
   // ── Announcements ─────────────────────────────────────────────────────────
@@ -288,8 +156,6 @@ const api = {
   // ── Assignments ───────────────────────────────────────────────────────────
   getAssignments()     { return apiFetch("/assignments"); },
   addAssignment(data)  { return apiFetch("/assignments", { method:"POST", body:data }); },
-  updateAssignment(id,data) { return apiFetch(`/assignments/${id}`, { method:"PUT", body:data }); },
-  deleteAssignment(id) { return apiFetch(`/assignments/${id}`, { method:"DELETE" }); },
 
   // ── Notifications ─────────────────────────────────────────────────────────
   getNotifications()       { return apiFetch("/notifications"); },
@@ -304,16 +170,14 @@ const api = {
 // Called once after login; populates STATE so existing render functions work.
 
 async function syncStateFromAPI() {
-  const syncingUserId = STATE.currentUser?.id;
   try {
-    const [students, teachers, parents, classes, grades, gradeDescriptions, attendance, messages, announcements, assignments, notifications, pendingTeachers] =
+    const [students, teachers, parents, classes, grades, attendance, messages, announcements, assignments, notifications, pendingTeachers] =
       await Promise.all([
         api.getStudents().catch(() => null),
         api.getTeachers().catch(() => null),
         api.getParents().catch(() => null),
         api.getClasses().catch(() => null),
         api.getGrades().catch(() => null),
-        api.getGradeDescriptions().catch(() => null),
         api.getAttendance().catch(() => null),
         api.getMessages().catch(() => null),
         api.getAnnouncements().catch(() => null),
@@ -322,14 +186,12 @@ async function syncStateFromAPI() {
         api.getPendingTeachers().catch(() => null),
       ]);
 
-    if (String(STATE.currentUser?.id) !== String(syncingUserId)) return;
     if (students)      STATE.students      = _mapStudents(students);
     if (STATE.currentUser?.role === "parent") resolveParentChildId(STATE.currentUser);
     if (teachers)      STATE.teachers      = _mapTeachers(teachers);
     if (parents)       STATE.parents       = _mapParents(parents);
     if (classes)       STATE.classes       = _mapClasses(classes);
     if (grades)        STATE.grades        = _presentationGrades(grades);
-    if (gradeDescriptions) STATE.gradeDescriptions = _mapGradeDescriptions(gradeDescriptions);
     if (attendance) {
       STATE.attendance = Object.fromEntries(Object.entries(attendance).map(([studentId, record]) => {
         const { days, ...totals } = record;
@@ -346,29 +208,10 @@ async function syncStateFromAPI() {
       grade: t.grade, section: t.section, appliedDate: t.applied_date, status: t.status,
     }));
 
-    const loadedEndpointCount = [students, teachers, parents, classes, grades, gradeDescriptions, attendance, messages, announcements, assignments, notifications, pendingTeachers]
-      .filter(value => value !== null).length;
-    if (!loadedEndpointCount) {
-      console.warn("[TrackEd] No school data endpoints could be loaded.");
-      return false;
-    }
     console.log("[TrackEd] STATE synced from API ✓");
-    return true;
   } catch (err) {
-    console.warn("[TrackEd] API sync failed:", err);
-    return false;
+    console.warn("[TrackEd] API sync failed — using local STATE data:", err);
   }
-}
-
-function _mapGradeDescriptions(rows) {
-  return rows.reduce((result, row) => {
-    result[row.student_id] ||= {};
-    result[row.student_id][row.quarter] = {
-      remark: row.remark || '',
-      description: row.description || '',
-    };
-    return result;
-  }, {});
 }
 
 // ── Field mappers (DB snake_case → frontend camelCase) ─────────────────────
@@ -411,7 +254,6 @@ function _mapMessages(rows) {
     fromRole: m.fromRole || m.from_role,
     fromId:   m.fromId   || m.from_id,
     fromName: m.fromName || m.from_name,
-    toName: m.toName || m.to_name,
     toRole:   m.toRole   || m.to_role,
     toId:     m.toId     || m.to_id,
     subject:  m.subject,
@@ -421,12 +263,6 @@ function _mapMessages(rows) {
     read:     m.read,
     studentId: m.studentId || m.student_id,
     thread:   m.thread || m.thread_id,
-    imageUrl: api.resolveMediaUrl(m.imageUrl || m.image_url || null),
-    attachmentUrl: api.resolveMediaUrl(m.attachmentUrl || m.attachment_url || null),
-    attachmentName: m.attachmentName || m.attachment_name || null,
-    attachmentMimeType: m.attachmentMimeType || m.attachment_mime_type || null,
-    isAlert: m.isAlert === true || m.fromRole === "system" || m.from_role === "system",
-    status: "Sent",
   }));
 }
 
@@ -435,8 +271,6 @@ function _mapAnnouncements(rows) {
     id: a.id, title: a.title, body: a.body, date: a.date,
     audience: a.audience, author: a.author,
     priority: a.priority, authorRole: a.author_role || a.authorRole,
-    category: a.category || 'general', pinned: Boolean(a.pinned),
-    canManage: a.can_manage === true || a.canManage === true,
   }));
 }
 
@@ -448,7 +282,6 @@ function _mapAssignments(rows) {
     description: assignment.description,
     assignmentDate: assignment.assignment_date || assignment.assignmentDate,
     dueDate: assignment.due_date || assignment.dueDate || null,
-    workType: assignment.work_type || assignment.workType || "assignment",
     grade: assignment.grade,
     section: assignment.section,
     author: assignment.author,
@@ -701,14 +534,7 @@ function patchScriptWithAPI() {
     const pr = document.getElementById("an-pr")?.value;
     if (!ti || !bo) { toast("Title and message are required.", "error"); return; }
     try {
-      const a = await api.addAnnouncement({
-        title:ti,
-        body:bo,
-        audience:au,
-        priority:pr,
-        category:document.getElementById("an-cat")?.value,
-        pinned:document.getElementById("an-pin")?.value === "1",
-      });
+      const a = await api.addAnnouncement({ title:ti, body:bo, audience:au, priority:pr, author:STATE.currentUser.name });
       STATE.announcements.unshift(_mapAnnouncements([a])[0]);
       closeModal(); toast("Announcement posted!"); nav("announcements");
     } catch(e) { toast(e.message || "Failed to post", "error"); }
@@ -721,8 +547,6 @@ function patchScriptWithAPI() {
       body:     document.getElementById("ean-bo")?.value.trim(),
       audience: document.getElementById("ean-au")?.value,
       priority: document.getElementById("ean-pr")?.value,
-      category: document.getElementById("ean-cat")?.value,
-      pinned: document.getElementById("ean-pin")?.value === "1",
     };
     try {
       const updated = await api.updateAnnouncement(id, payload);
@@ -744,6 +568,17 @@ function patchScriptWithAPI() {
     });
   };
 
+  // ── Grades save ───────────────────────────────────────────────────────────
+  window._orig_saveGrades = window.saveGrades;
+  window.saveGrades = async function() {
+    try {
+      await api.bulkUpdateGrades(STATE.grades);
+      if (typeof window._orig_saveGrades === "function") window._orig_saveGrades();
+    } catch(e) {
+      toast(e.message || "Grades could not be saved. Check your connection and try again.", "error");
+    }
+  };
+
   // ── Attendance save ───────────────────────────────────────────────────────
   window._orig_saveAttendance = window.saveAttendance;
   // Patched inline in pgAttendance since it uses a closure — API call added there
@@ -756,22 +591,18 @@ function patchScriptWithAPI() {
     const sub    = document.getElementById("cm-sub")?.value.trim();
     const body   = document.getElementById("cm-body")?.value.trim();
     const sid    = document.getElementById("cm-sid")?.value || null;
-    const attachment = document.getElementById("cm-attachment")?.files?.[0] || null;
     if (!toVal)       { toast("Please select a recipient.", "error"); return; }
-    if (!sub || (!body && !attachment)){ toast("Add a subject and either a message or attachment.", "error"); return; }
+    if (!sub || !body){ toast("Subject and message are required.", "error"); return; }
     const [toRole, toId] = toVal.split("|");
     const payload = {
       fromName: u.name, toRole: toRole||"teacher", toId: toId||"teacher",
       subject: sub, body, studentId: sid, thread: null,
     };
     try {
-      const res = await api.sendMessage(payload, attachment);
+      const res = await api.sendMessage(payload);
       STATE.messages.unshift({
         id: res.id, fromRole: u.role, fromId: u.id, fromName: u.name,
-        toRole, toId, toName: toRole === "admin" ? u.adminName : null,
-        subject: sub, body, imageUrl: api.resolveMediaUrl(res.image_url),
-        attachmentUrl: api.resolveMediaUrl(res.attachment_url),
-        attachmentName: res.attachment_name || attachment?.name || null,
+        toRole, toId, subject: sub, body,
         date: new Date().toISOString().split("T")[0],
         time: new Date().toLocaleTimeString("en-PH",{hour:"2-digit",minute:"2-digit"}),
         read: false, studentId: sid, thread: null,
