@@ -166,6 +166,11 @@ class ApiDirectoryManagementTest extends TestCase
         $this->assertDatabaseHas('students', ['id' => 'S001', 'parent_name' => 'Updated Parent']);
         $this->assertDatabaseHas('students', ['id' => 'S002', 'parent_name' => 'Parent One']);
 
+        $admin = $this->makeUser('admin', 'A001', 'admin@example.test');
+        $this->deleteJson('/api/parents/P001', [], $this->auth($admin))->assertForbidden();
+        Auth::forgetGuards();
+        $this->assertDatabaseHas('parents', ['id' => 'P001']);
+
         $this->deleteJson('/api/parents/P001', [], $headers)
             ->assertOk()
             ->assertExactJson([

@@ -32,18 +32,21 @@ class ApiAcademicRecordsTest extends TestCase
         Auth::forgetGuards();
         $this->getJson('/api/grades', $this->auth($teacher))
             ->assertOk()
-            ->assertExactJson(['S001' => ['math' => [80, 81, 82, 83]]]);
+            ->assertJsonPath('grades.S001.math', [80, 81, 82, 83])
+            ->assertJsonPath('finalObservations.S001', '');
         Auth::forgetGuards();
 
         $parent = $this->makeUser('parent', 'P001', 'parent@example.test');
         $this->getJson('/api/students', $this->auth($parent))
             ->assertOk()
             ->assertJsonCount(1)
-            ->assertJsonPath('0.id', 'S001');
+            ->assertJsonPath('0.id', 'S001')
+            ->assertJsonPath('0.parent_account_registered', true);
         Auth::forgetGuards();
         $this->getJson('/api/grades', $this->auth($parent))
             ->assertOk()
-            ->assertExactJson(['S001' => ['math' => [80, 81, 82, 83]]]);
+            ->assertJsonPath('grades.S001.math', [80, 81, 82, 83])
+            ->assertJsonPath('finalObservations.S001', '');
     }
 
     public function test_teacher_cannot_read_or_change_another_teachers_student(): void
@@ -89,7 +92,8 @@ class ApiAcademicRecordsTest extends TestCase
         Auth::forgetGuards();
         $this->getJson('/api/grades', $headers)
             ->assertOk()
-            ->assertExactJson(['S001' => ['math' => [80, 81, 82, 83]]]);
+            ->assertJsonPath('grades.S001.math', [80, 81, 82, 83])
+            ->assertJsonPath('finalObservations.S001', '');
         Auth::forgetGuards();
         $this->getJson('/api/attendance', $headers)
             ->assertOk()
@@ -227,6 +231,43 @@ class ApiAcademicRecordsTest extends TestCase
             'S001' => ['math' => [80, 101, 82, 83]],
         ], $this->auth($teacher))
             ->assertUnprocessable();
+    }
+
+    public function test_grade_one_final_observation_is_saved_per_student_and_scoped(): void
+    {
+        $this->seedClassroom();
+        $this->makeStudent('S001', 'T001', 'P001', 'Child One');
+        $teacher = $this->makeUser('teacher', 'T001', 'teacher@example.test');
+
+        $this->putJson('/api/grades/bulk', [
+            'grades' => ['S001' => ['math' => [90, 92, 94, 0]]],
+            'observations' => [],
+            'finalObservations' => ['S001' => 'Shows confidence in applying new skills.'],
+        ], $this->auth($teacher))
+            ->assertOk()
+            ->assertExactJson(['message' => 'Grades saved.']);
+
+        $this->assertDatabaseHas('students', [
+            'id' => 'S001',
+            'final_observation' => 'Shows confidence in applying new skills.',
+        ]);
+
+        $parent = $this->makeUser('parent', 'P001', 'parent@example.test');
+        $this->getJson('/api/students', $this->auth($parent))
+            ->assertOk()
+            ->assertJsonPath('0.final_observation', 'Shows confidence in applying new skills.');
+        Auth::forgetGuards();
+
+        $otherTeacher = $this->makeUser('teacher', 'T002', 'otherteacher@example.test');
+        $this->putJson('/api/grades/bulk', [
+            'grades' => [],
+            'finalObservations' => ['S001' => 'Unauthorized.'],
+        ], $this->auth($otherTeacher))
+            ->assertForbidden();
+        $this->assertDatabaseHas('students', [
+            'id' => 'S001',
+            'final_observation' => 'Shows confidence in applying new skills.',
+        ]);
     }
 
     public function test_attendance_is_scoped_and_replacements_keep_correct_totals(): void

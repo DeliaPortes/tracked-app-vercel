@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Tests\TestCase;
@@ -79,10 +80,58 @@ class ApiCommunicationAndDashboardTest extends TestCase
             'to_id' => 'P001',
             'student_id' => 'S001',
         ]);
+        $this->assertDatabaseHas('notifications', [
+            'user_id' => $parent->id,
+            'title' => 'New message from '.$teacher->name,
+            'role' => 'parent',
+            'is_read' => false,
+        ]);
         Auth::forgetGuards();
 
         $this->patchJson('/api/messages/'.$messageId.'/read', [], $this->auth($otherParent))
             ->assertForbidden();
+    }
+
+    public function test_users_can_send_download_and_edit_their_own_message_attachments(): void
+    {
+        $this->seedSchool();
+        $this->seedStudent('S001', 'T001', 'P001', 'Grade 1', 'Sampaguita');
+        $teacher = $this->makeUser('teacher', 'T001', 'teacher@example.test');
+        $parent = $this->makeUser('parent', 'P001', 'parent@example.test');
+
+        $sent = $this->post('/api/messages', [
+            'toRole' => 'parent',
+            'toId' => 'P001',
+            'subject' => 'Project file',
+            'attachment' => UploadedFile::fake()->create('project.pdf', 20, 'application/pdf'),
+        ], $this->auth($teacher))
+            ->assertCreated()
+            ->assertJsonPath('attachment_name', 'project.pdf')
+            ->assertJsonPath('has_attachment', true);
+        $messageId = $sent->json('id');
+        Auth::forgetGuards();
+
+        $this->getJson('/api/messages', $this->auth($parent))
+            ->assertOk()
+            ->assertJsonPath('0.has_attachment', true)
+            ->assertJsonPath('0.attachment_name', 'project.pdf')
+            ->assertJsonMissingPath('0.attachment_data');
+        Auth::forgetGuards();
+
+        $this->get('/api/messages/'.$messageId.'/attachment', $this->auth($parent))->assertOk();
+        Auth::forgetGuards();
+        $this->patchJson('/api/messages/'.$messageId, ['body' => 'Edited project details'], $this->auth($parent))
+            ->assertForbidden();
+        Auth::forgetGuards();
+        $this->patchJson('/api/messages/'.$messageId, ['body' => 'Edited project details'], $this->auth($teacher))
+            ->assertOk();
+
+        $this->assertDatabaseHas('messages', [
+            'id' => $messageId,
+            'body' => 'Edited project details',
+            'attachment_name' => 'project.pdf',
+            'attachment_mime' => 'application/pdf',
+        ]);
     }
 
     public function test_announcements_are_audience_scoped_and_teacher_managed_by_author(): void
@@ -119,6 +168,10 @@ class ApiCommunicationAndDashboardTest extends TestCase
             ->assertJsonPath('category', 'academic')
             ->assertJsonPath('pinned', true)
             ->assertJsonPath('can_manage', true);
+        $this->assertDatabaseHas('notifications', [
+            'user_id' => $parent->id,
+            'title' => 'New announcement: Class project',
+        ]);
         Auth::forgetGuards();
 
         $teacherAnnouncementId = $teacherCreated->json('id');
@@ -231,6 +284,10 @@ class ApiCommunicationAndDashboardTest extends TestCase
             'id' => $created->json('id'),
             'teacher_id' => 'T001',
         ]);
+        $this->assertDatabaseHas('notifications', [
+            'user_id' => $parent->id,
+            'title' => 'New student project posted',
+        ]);
         Auth::forgetGuards();
 
         $this->putJson('/api/assignments/'.$created->json('id'), [
@@ -341,13 +398,48 @@ class ApiCommunicationAndDashboardTest extends TestCase
         $this->assertDatabaseHas('notifications', ['title' => 'Teachers', 'is_read' => false]);
     }
 
+    public function test_user_notifications_are_private_and_read_state_is_per_user(): void
+    {
+        $firstParent = $this->makeUser('parent', 'P001', 'first-parent@example.test');
+        $secondParent = $this->makeUser('parent', 'P002', 'second-parent@example.test');
+        DB::table('notifications')->insert([
+            [
+                'title' => 'First parent message', 'body' => 'Private to first parent.',
+                'type' => 'normal', 'is_read' => false, 'role' => 'parent', 'user_id' => $firstParent->id,
+            ],
+            [
+                'title' => 'Second parent message', 'body' => 'Private to second parent.',
+                'type' => 'normal', 'is_read' => false, 'role' => 'parent', 'user_id' => $secondParent->id,
+            ],
+        ]);
+
+        $this->getJson('/api/notifications', $this->auth($firstParent))
+            ->assertOk()
+            ->assertJsonCount(1)
+            ->assertJsonPath('0.title', 'First parent message');
+        Auth::forgetGuards();
+        $this->postJson('/api/notifications/mark-read', [], $this->auth($firstParent))
+            ->assertOk();
+        $this->assertDatabaseHas('notifications', [
+            'title' => 'First parent message', 'is_read' => true,
+        ]);
+        $this->assertDatabaseHas('notifications', [
+            'title' => 'Second parent message', 'is_read' => false,
+        ]);
+        Auth::forgetGuards();
+        $this->getJson('/api/notifications', $this->auth($secondParent))
+            ->assertOk()
+            ->assertJsonCount(1)
+            ->assertJsonPath('0.title', 'Second parent message');
+    }
+
     public function test_dashboard_aggregates_are_scoped_for_admin_teacher_and_parent(): void
     {
         $this->seedSchool();
         $this->seedStudent('S001', 'T001', 'P001', 'Grade 1', 'Sampaguita');
         $this->seedStudent('S002', 'T002', 'P002', 'Grade 2', 'Rosal');
         DB::table('grades')->insert([
-            ['student_id' => 'S001', 'subject' => 'math', 'q1' => 80, 'q2' => 80, 'q3' => 80, 'q4' => 80],
+            ['student_id' => 'S001', 'subject' => 'math', 'q1' => 95, 'q2' => 95, 'q3' => 95, 'q4' => 95],
             ['student_id' => 'S002', 'subject' => 'math', 'q1' => 100, 'q2' => 100, 'q3' => 100, 'q4' => 100],
         ]);
         DB::table('attendance')->where('student_id', 'S001')->update([
@@ -365,7 +457,7 @@ class ApiCommunicationAndDashboardTest extends TestCase
             ->assertOk()
             ->assertExactJson([
                 'students' => 1,
-                'classAverage' => 80,
+                'classAverage' => 95,
                 'attendanceRate' => 75,
                 'unreadMessages' => 0,
             ]);
@@ -377,8 +469,7 @@ class ApiCommunicationAndDashboardTest extends TestCase
             ->assertExactJson([
                 'totalStudents' => 2,
                 'totalTeachers' => 2,
-                'schoolAverage' => 90,
-                'outstanding' => 1,
+                'outstanding' => 2,
             ]);
         Auth::forgetGuards();
 
@@ -388,7 +479,7 @@ class ApiCommunicationAndDashboardTest extends TestCase
             ->assertJsonPath('unreadMessages', 1)
             ->assertJsonCount(1, 'children')
             ->assertJsonPath('children.0.id', 'S001')
-            ->assertJsonPath('children.0.grades.math', [80, 80, 80, 80])
+            ->assertJsonPath('children.0.grades.math', [95, 95, 95, 95])
             ->assertJsonPath('children.0.attendance.rate', 75);
     }
 

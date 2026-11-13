@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Services\UserNotificationService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -34,7 +35,7 @@ class AssignmentController extends Controller
             ->get());
     }
 
-    public function store(Request $request): JsonResponse
+    public function store(Request $request, UserNotificationService $notifications): JsonResponse
     {
         $teacher = DB::table('teachers')->where('id', $request->user()->linked_id)->first();
         abort_if(
@@ -64,6 +65,20 @@ class AssignmentController extends Controller
             'created_at' => now(),
             'updated_at' => now(),
         ]);
+        $recipients = DB::table('users as u')
+            ->join('students as s', 's.parent_id', '=', 'u.linked_id')
+            ->where('u.role', 'parent')
+            ->where('s.grade', $teacher->grade)
+            ->where('s.section', $teacher->section)
+            ->distinct()
+            ->pluck('u.id');
+        $workType = $data['workType'] ?? 'assignment';
+        $notifications->notifyUsers(
+            $recipients,
+            'New '.($workType === 'project' ? 'student project' : 'assignment').' posted',
+            $data['title'].' — '.$teacher->grade.' '.$teacher->section,
+            'normal'
+        );
 
         return response()->json(DB::table('assignments as a')
             ->join('teachers as t', 't.id', '=', 'a.teacher_id')

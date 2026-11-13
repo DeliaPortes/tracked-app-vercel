@@ -45,13 +45,27 @@ class GradeController extends Controller
     public function bulkUpdate(Request $request, GradeService $grades): JsonResponse
     {
         abort_unless(in_array($request->user()->role, ['teacher', 'admin'], true), 403, 'Not allowed.');
-        $data = $request->validate([
-            '*' => ['required', 'array'],
-            '*.*' => ['required', 'array', 'size:4'],
-            '*.*.*' => ['required', 'integer', 'between:0,100'],
-        ]);
+        $body = $request->all();
+        $gradeRows = $body['grades'] ?? array_diff_key($body, array_flip(['observations', 'finalObservations']));
+        $observations = $body['observations'] ?? [];
+        $finalObservations = $body['finalObservations'] ?? [];
+        Validator::make(['grades' => $gradeRows], [
+            'grades' => ['required', 'array'],
+            'grades.*' => ['required', 'array'],
+            'grades.*.*' => ['required', 'array', 'size:4'],
+            'grades.*.*.*' => ['required', 'integer', 'between:0,100'],
+        ])->validate();
+        Validator::make(['observations' => $observations], [
+            'observations' => ['array'],
+            'observations.*' => ['array'],
+            'observations.*.*' => ['nullable', 'string', 'max:500'],
+        ])->validate();
+        Validator::make(['finalObservations' => $finalObservations], [
+            'finalObservations' => ['array'],
+            'finalObservations.*' => ['nullable', 'string', 'max:500'],
+        ])->validate();
 
-        foreach ($data as $subjects) {
+        foreach ($gradeRows as $subjects) {
             foreach ($subjects as $subject => $_scores) {
                 Validator::make(
                     ['subject' => $subject],
@@ -60,7 +74,7 @@ class GradeController extends Controller
             }
         }
 
-        $grades->save($request->user(), $data);
+        $grades->save($request->user(), $gradeRows, $finalObservations);
 
         return response()->json(['message' => 'Grades saved.']);
     }

@@ -159,6 +159,7 @@ class ParentController extends Controller
     public function destroy(Request $request, string $parent): JsonResponse
     {
         $user = $request->user();
+        abort_unless($user->role === 'teacher', 403, 'Only teachers can delete parents.');
         abort_unless($this->canManage($user, $parent), 403, 'Not allowed.');
         abort_if(! DB::table('parents')->where('id', $parent)->exists(), 404, 'Parent not found.');
 

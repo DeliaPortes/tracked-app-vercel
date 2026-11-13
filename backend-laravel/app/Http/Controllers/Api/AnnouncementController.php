@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Services\UserNotificationService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -26,7 +27,7 @@ class AnnouncementController extends Controller
         ));
     }
 
-    public function store(Request $request): JsonResponse
+    public function store(Request $request, UserNotificationService $notifications): JsonResponse
     {
         $data = $request->validate([
             'title' => ['required', 'string', 'max:255'],
@@ -48,6 +49,19 @@ class AnnouncementController extends Controller
             'pinned' => $data['pinned'] ?? false,
             'created_by_user_id' => $request->user()->id,
         ]);
+        $recipients = DB::table('users')
+            ->where('id', '<>', $request->user()->id)
+            ->when(
+                ($data['audience'] ?? 'all') !== 'all',
+                fn ($query) => $query->where('role', $data['audience'])
+            )
+            ->pluck('id');
+        $notifications->notifyUsers(
+            $recipients,
+            'New announcement: '.$data['title'],
+            $data['body'],
+            in_array($data['priority'] ?? 'normal', ['high', 'urgent'], true) ? 'high' : 'normal'
+        );
 
         return response()->json(
             $this->present(DB::table('announcements')->where('id', $id)->first(), $request->user()->id),

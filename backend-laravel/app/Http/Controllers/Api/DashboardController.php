@@ -40,21 +40,23 @@ class DashboardController extends Controller
         }
 
         if ($user->role === 'admin') {
+            $outstandingStudents = DB::query()
+                ->fromSub(
+                    DB::table('grades as g')
+                        ->join('students as s', 's.id', '=', 'g.student_id')
+                        ->where('s.status', 'active')
+                        ->select('s.id', 's.grade')
+                        ->selectRaw('AVG((g.q1 + g.q2 + g.q3) / 3) as final_grade')
+                        ->groupBy('s.id', 's.grade')
+                        ->havingRaw('AVG((g.q1 + g.q2 + g.q3) / 3) >= 90'),
+                    'outstanding_students'
+                )
+                ->count();
+
             return response()->json([
                 'totalStudents' => DB::table('students')->where('status', 'active')->count(),
                 'totalTeachers' => DB::table('teachers')->count(),
-                'schoolAverage' => (int) round((float) (DB::table('grades')
-                    ->selectRaw('AVG((q1 + q2 + q3 + q4) / 4) as average')
-                    ->value('average') ?? 0)),
-                'outstanding' => DB::query()
-                    ->fromSub(
-                        DB::table('grades')
-                            ->select('student_id')
-                            ->groupBy('student_id')
-                            ->havingRaw('AVG((q1 + q2 + q3 + q4) / 4) >= 90'),
-                        'outstanding_students'
-                    )
-                    ->count(),
+                'outstanding' => $outstandingStudents,
             ]);
         }
 

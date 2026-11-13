@@ -2,13 +2,15 @@
 
 namespace App\Services;
 
-use App\Jobs\SendPushNotification;
 use App\Models\User;
 use Illuminate\Support\Facades\DB;
 
 class GradeService
 {
-    public function __construct(private readonly StudentAccess $studentAccess) {}
+    public function __construct(
+        private readonly StudentAccess $studentAccess,
+        private readonly UserNotificationService $notifications,
+    ) {}
 
     public function getFor(User $user): array
     {
@@ -30,12 +32,25 @@ class GradeService
             ];
         }
 
-        return $grades;
+        $studentQuery = DB::table('students');
+        if ($user->role !== 'admin') {
+            $studentQuery->whereIn('id', $this->studentAccess->queryFor($user)->select('id'));
+        }
+        $finalObservations = [];
+        foreach ($studentQuery->get(['id', 'final_observation']) as $student) {
+            $finalObservations[$student->id] = $student->final_observation ?? '';
+        }
+
+        return [
+            'grades' => $grades,
+            'observations' => [],
+            'finalObservations' => $finalObservations,
+        ];
     }
 
-    public function save(User $user, array $grades): void
+    public function save(User $user, array $grades, array $finalObservations = []): void
     {
-        DB::transaction(function () use ($user, $grades): void {
+        DB::transaction(function () use ($user, $grades, $finalObservations): void {
             foreach ($grades as $studentId => $subjects) {
                 abort_unless(
                     $this->studentAccess->canAccess($user, (string) $studentId),
@@ -95,26 +110,38 @@ class GradeService
                             'student_id' => $studentId,
                         ]);
 
-                        $parentUserId = DB::table('users')
+                        $parentUser = DB::table('users')
                             ->where('role', 'parent')
                             ->where('linked_id', $student->parent_id)
-                            ->value('id');
+                            ->first(['id']);
 
-                        if ($parentUserId) {
-                            $deviceIds = DB::table('device_tokens')
-                                ->where('user_id', $parentUserId)
-                                ->pluck('id');
-
-                            foreach ($deviceIds as $deviceId) {
-                                SendPushNotification::dispatch(
-                                    (int) $deviceId,
-                                    $messageSubject,
-                                    $messageBody,
-                                )->afterCommit();
-                            }
+                        if ($parentUser) {
+                            $this->notifications->notifyUsers(
+                                [$parentUser->id],
+                                $messageSubject,
+                                $messageBody,
+                                'alert'
+                            );
                         }
                     }
                 }
+            }
+
+            if ($finalObservations !== []) {
+                abort_unless($user->role === 'teacher', 403, 'Only teachers can enter final grade observations.');
+            }
+            foreach ($finalObservations as $studentId => $observation) {
+                abort_unless(
+                    $this->studentAccess->canAccess($user, (string) $studentId),
+                    403,
+                    'Not allowed.'
+                );
+                $student = DB::table('students')->where('id', $studentId)->first(['grade']);
+                abort_if(! $student || $student->grade !== 'Grade 1', 422, 'Final grade observations are only for Grade 1.');
+                abort_unless(is_string($observation) && mb_strlen($observation) <= 500, 422, 'Final grade observations must be 500 characters or fewer.');
+                DB::table('students')->where('id', $studentId)->update([
+                    'final_observation' => $observation,
+                ]);
             }
         });
     }

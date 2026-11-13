@@ -14,6 +14,12 @@ class StudentController extends Controller
     public function index(Request $request, StudentAccess $access): JsonResponse
     {
         $students = $access->queryFor($request->user())
+            ->select('students.*')
+            ->selectRaw("EXISTS (
+                SELECT 1 FROM users parent_user
+                WHERE parent_user.role = 'parent'
+                    AND parent_user.linked_id = students.parent_id
+            ) as parent_account_registered")
             ->orderBy('name')
             ->get();
 
@@ -24,7 +30,7 @@ class StudentController extends Controller
     {
         abort_unless($access->canAccess($request->user(), $student), 403, 'Not allowed.');
 
-        $record = DB::table('students')->where('id', $student)->first();
+        $record = $this->studentWithParentAccount($student);
         abort_if(! $record, 404, 'Student not found.');
 
         return response()->json($record);
@@ -93,7 +99,7 @@ class StudentController extends Controller
             }
         });
 
-        return response()->json(DB::table('students')->where('id', $studentId)->first(), 201);
+        return response()->json($this->studentWithParentAccount($studentId), 201);
     }
 
     public function update(Request $request, string $student, StudentAccess $access): JsonResponse
@@ -149,7 +155,7 @@ class StudentController extends Controller
         abort_if($changes === [], 422, 'At least one student field must be provided.');
         DB::table('students')->where('id', $student)->update($changes);
 
-        return response()->json(DB::table('students')->where('id', $student)->first());
+        return response()->json($this->studentWithParentAccount($student));
     }
 
     public function destroy(Request $request, string $student, StudentAccess $access): JsonResponse
@@ -171,5 +177,21 @@ class StudentController extends Controller
             'Grade 3' => ['science', 'math', 'english', 'filipino', 'gmrc', 'ap', 'mapeh'],
             default => ['math'],
         };
+    }
+
+    private function studentWithParentAccount(string $studentId): object
+    {
+        $student = DB::table('students')
+            ->where('students.id', $studentId)
+            ->select('students.*')
+            ->selectRaw("EXISTS (
+                SELECT 1 FROM users parent_user
+                WHERE parent_user.role = 'parent'
+                    AND parent_user.linked_id = students.parent_id
+            ) as parent_account_registered")
+            ->first();
+        abort_if(! $student, 404, 'Student not found.');
+
+        return $student;
     }
 }
