@@ -149,11 +149,35 @@ class _TrackEdWebViewState extends State<TrackEdWebView> {
 
   Future<List<String>> _selectFiles(FileSelectorParams params) async {
     final isImage = params.acceptTypes.any((type) => type.startsWith('image/'));
+    final hasExplicitExtensions = params.acceptTypes.any(
+      (type) => type.startsWith('.'),
+    );
+    final imageOnly =
+        isImage &&
+        !hasExplicitExtensions &&
+        params.acceptTypes.every((type) => type.startsWith('image/'));
     try {
       final result = await FilePicker.platform.pickFiles(
-        type: isImage ? FileType.image : FileType.custom,
-        allowedExtensions: isImage ? null : ['csv', 'xls', 'xlsx'],
-        dialogTitle: isImage ? 'Select image' : 'Select file',
+        type: imageOnly ? FileType.image : FileType.custom,
+        allowedExtensions: imageOnly
+            ? null
+            : [
+                'csv',
+                'doc',
+                'docx',
+                'gif',
+                'jpeg',
+                'jpg',
+                'pdf',
+                'png',
+                'ppt',
+                'pptx',
+                'txt',
+                'xls',
+                'xlsx',
+                'webp',
+              ],
+        dialogTitle: imageOnly ? 'Select image' : 'Select file',
       );
       final path = result == null || result.files.isEmpty
           ? null
@@ -215,8 +239,8 @@ class _TrackEdWebViewState extends State<TrackEdWebView> {
           widget.api.setToken(null);
           break;
         case 'activate':
-          final token = await _secureStorage.read(key: _tokenStorageKey) ??
-              _sessionToken;
+          final token =
+              await _secureStorage.read(key: _tokenStorageKey) ?? _sessionToken;
           widget.api.setToken(token);
           if (token != null) {
             await widget.pushNotifications?.registerDevice(widget.api);

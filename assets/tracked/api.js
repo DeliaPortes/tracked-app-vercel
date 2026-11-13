@@ -85,9 +85,47 @@ window.addEventListener("tracked:fcm-message", (event) => {
   if (message && typeof toast === "function") toast(message, "info");
 });
 
+let _clickedActionButton = null;
+
+document.addEventListener("click", event => {
+  _clickedActionButton = event.target.closest("button");
+  const clickedButton = _clickedActionButton;
+  setTimeout(() => {
+    if (_clickedActionButton === clickedButton) _clickedActionButton = null;
+  }, 0);
+}, true);
+
+function beginActionLoading(path, method) {
+  if (path === "/auth/login") return () => {};
+  const button = _clickedActionButton;
+  if (!button || !button.isConnected || button.disabled) return () => {};
+  const originalHtml = button.innerHTML;
+  const wasDisabled = button.disabled;
+  const label = method === "DELETE" ? "Deleting…" : path.includes("/messages") && method === "POST" ? "Sending…" : "Saving…";
+  button.disabled = true;
+  button.setAttribute("aria-busy", "true");
+  button.innerHTML = `<span class="action-spinner" aria-hidden="true"></span>${label}`;
+  return () => {
+    if (!button.isConnected) return;
+    button.innerHTML = originalHtml;
+    button.disabled = wasDisabled;
+    button.removeAttribute("aria-busy");
+  };
+}
+
 // ── Core fetch wrapper ──────────────────────────────────────────────────────
 
 async function apiFetch(path, options = {}) {
+  const method = (options.method || "GET").toUpperCase();
+  const finishLoading = method === "GET" ? () => {} : beginActionLoading(path, method);
+  try {
+    return await apiFetchRequest(path, options);
+  } finally {
+    finishLoading();
+  }
+}
+
+async function apiFetchRequest(path, options = {}) {
   await _apiReady;
   if (_apiConfigurationError) throw new Error(_apiConfigurationError);
 
@@ -268,7 +306,7 @@ const api = {
   // ── Grades ────────────────────────────────────────────────────────────────
   getGrades()                  { return apiFetch("/grades"); },
   updateGrade(sid,sub,scores)  { return apiFetch(`/grades/${sid}/${sub}`, { method:"PUT", body:{q1:scores[0],q2:scores[1],q3:scores[2],q4:scores[3]} }); },
-  bulkUpdateGrades(data)       { return apiFetch("/grades/bulk", { method:"PUT", body: data }); },
+  bulkUpdateGrades(grades, observations) { return apiFetch("/grades/bulk", { method:"PUT", body: { grades, observations } }); },
 
   // ── Attendance ────────────────────────────────────────────────────────────
   getAttendance()          { return apiFetch("/attendance"); },
@@ -292,11 +330,25 @@ const api = {
     Object.entries(data).forEach(([key, value]) => {
       if (key !== "image" && value !== null && value !== undefined) body.append(key, value);
     });
-    body.append("image", data.image);
+    body.append("attachment", data.image);
     return apiFetch("/messages", { method:"POST", body });
   },
   markRead(id)        { return apiFetch(`/messages/${id}/read`, { method:"PATCH" }); },
   deleteMessage(id)   { return apiFetch(`/messages/${id}`, { method:"DELETE" }); },
+  getMessageRecipients() { return apiFetch("/messages/recipients"); },
+  updateMessage(id, body) { return apiFetch(`/messages/${id}`, { method:"PATCH", body:{ body } }); },
+  async downloadMessageAttachment(id, fallbackName) {
+    const response = await fetch(`${API_BASE}/messages/${id}/attachment`, {
+      headers: _token ? { Authorization: `Bearer ${_token}` } : {},
+    });
+    if (!response.ok) {
+      const data = await response.json().catch(() => ({}));
+      throw new Error(data.error || `Attachment download failed (HTTP ${response.status}).`);
+    }
+    const disposition = response.headers.get("content-disposition") || "";
+    const filename = disposition.match(/filename="([^"]+)"/i)?.[1] || fallbackName || "attachment";
+    return { blob: await response.blob(), filename };
+  },
 
   // ── Announcements ─────────────────────────────────────────────────────────
   getAnnouncements()      { return apiFetch("/announcements"); },
@@ -369,6 +421,10 @@ async function syncStateFromAPI() {
     if (classes)       STATE.classes       = _mapClasses(classes);
     if (grades)        STATE.grades        = _presentationGrades(grades);
     if (gradeDescriptions) STATE.gradeDescriptions = _mapGradeDescriptions(gradeDescriptions);
+    if (grades) {
+      STATE.gradeObservations = grades.observations || {};
+      STATE.grades = _presentationGrades(grades);
+    }
     if (attendance) {
       STATE.attendance = Object.fromEntries(Object.entries(attendance).map(([studentId, record]) => {
         const { days, ...totals } = record;
@@ -444,7 +500,10 @@ function _mapMessages(rows) {
     read:     m.read,
     studentId: m.studentId || m.student_id,
     thread:   m.thread || m.thread_id,
-    status:   "sent",
+    hasAttachment: m.has_attachment === true || Number(m.has_attachment) === 1,
+    attachmentName: m.attachment_name || null,
+    attachmentMime: m.attachment_mime || null,
+    status: "sent",
   }));
 }
 
@@ -454,8 +513,9 @@ function _mapAnnouncements(rows) {
     audience: a.audience, author: a.author,
     priority: a.priority, authorRole: a.author_role || a.authorRole,
     category: a.category || "general",
-    pinned: Boolean(a.pinned),
+    pinned: Boolean(Number(a.pinned)),
     canManage: Boolean(a.can_manage),
+    authorUserId: a.created_by_user_id || a.authorUserId || null,
   }));
 }
 
@@ -493,6 +553,7 @@ function _mapNotifications(rows) {
 }
 
 function _presentationGrades(grades) {
+  grades = grades?.grades || grades;
   return Object.fromEntries(Object.entries(grades || {}).map(([studentId, subjects]) => [
     studentId,
     Object.fromEntries(Object.entries(subjects || {}).map(([subject, scores]) => [
@@ -792,15 +853,20 @@ function patchScriptWithAPI() {
     const toVal  = document.getElementById("cm-to")?.value;
     const sub    = document.getElementById("cm-sub")?.value.trim();
     const body   = document.getElementById("cm-body")?.value.trim();
-    const image  = document.getElementById("cm-image")?.files?.[0] || null;
+    const attachment = document.getElementById("cm-attachment")?.files?.[0] || null;
     const sid    = document.getElementById("cm-sid")?.value || null;
     if (!toVal)       { toast("Please select a recipient.", "error"); return; }
-    if (!sub || (!body && !image)){ toast("Subject and a message or image are required.", "error"); return; }
+    if (!sub || (!body && !attachment)){ toast("Subject and a message or attachment are required.", "error"); return; }
+    if (attachment && attachment.size > 4 * 1024 * 1024) { toast("Attachments must be 4 MB or smaller.", "error"); return; }
     const [toRole, toId] = toVal.split("|");
     const newMessage = {
       id:`pending-${Date.now()}`,
       fromRole:u.role,fromId:u.id,fromName:u.name,toRole,toId,
-      subject:sub,body,image,imageUrl:image?URL.createObjectURL(image):null,
+      subject:sub,body,attachment,
+      hasAttachment:Boolean(attachment),
+      attachmentName:attachment?.name||null,
+      attachmentMime:attachment?.type||null,
+      imageUrl:attachment?.type?.startsWith("image/")?URL.createObjectURL(attachment):null,
       date:new Date().toISOString().split("T")[0],
       time:new Date().toLocaleTimeString("en-PH",{hour:"2-digit",minute:"2-digit"}),
       read:false,studentId:sid,thread:null,status:"sending",
@@ -808,7 +874,7 @@ function patchScriptWithAPI() {
     STATE.messages.unshift(newMessage);
     closeModal();
     nav("messages");
-    window.openThread(toId);
+    window.openThread(toId,toRole);
     await window.retryOutgoingMessage(newMessage.id);
   };
 

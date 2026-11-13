@@ -15,6 +15,7 @@ window.doLogin = async function() {
   let user;
 
   try {
+    // ── Try the backend API first ──────────────────────────────────────────
     const data = await api.login(email, password, remember);
     user = data.user;
 
@@ -74,8 +75,7 @@ async function checkOnlineAccess() {
 
 window.checkOnlineAccess = checkOnlineAccess;
 window.addEventListener("offline", lockAppOffline);
-window.addEventListener("online", checkOnlineAccess);
-checkOnlineAccess();
+window.addEventListener("online", restoreSavedSession);
 setInterval(async () => {
   if (document.getElementById("app").style.display === "flex" && navigator.onLine === false) {
     lockAppOffline();
@@ -223,8 +223,11 @@ window.completePasswordReset = async function() {
   }
 };
 
-// ── Auto-login if a valid token exists ───────────────────────────────────────
-(async function autoLogin() {
+// ── Restore a saved session when the app opens or reconnects ────────────────
+let restoringSession = false;
+async function restoreSavedSession() {
+  if (restoringSession) return;
+  restoringSession = true;
   try {
     if (!await checkOnlineAccess()) return;
     const token = await api.restoreToken();
@@ -257,8 +260,10 @@ window.completePasswordReset = async function() {
     toast(e.message || "Could not restore the saved session.", "error");
   } finally {
     document.body.classList.remove("session-restoring");
+    restoringSession = false;
   }
-})();
+}
+restoreSavedSession();
 
 window._trackedApiApprovalEnabled = true;
 
@@ -267,7 +272,12 @@ window.approveTeacher = async function(id) {
     const result = await api.approveTeacher(id);
     const pending = STATE.pendingTeachers?.find(t => t.id === id);
     if (pending) pending.status = "approved";
+    if (result.teacher) {
+      const teacher = _mapTeachers([result.teacher])[0];
+      if (!STATE.teachers.some(item => item.id === teacher.id)) STATE.teachers.push(teacher);
+    }
     toast(result.message || "Teacher approved.");
+    buildSidebar("admin");
     nav("approvals");
   } catch (err) {
     toast(err.message || "Approval failed.", "error");
@@ -281,6 +291,7 @@ window.rejectTeacher = function(id, name) {
       const pending = STATE.pendingTeachers?.find(t => t.id === id);
       if (pending) pending.status = "rejected";
       toast(result.message || "Application rejected.", "error");
+      buildSidebar("admin");
       nav("approvals");
     } catch (err) {
       toast(err.message || "Rejection failed.", "error");

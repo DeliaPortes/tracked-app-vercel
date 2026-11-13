@@ -66,8 +66,13 @@ function handle_pending_teachers($method, $id, $sub = null) {
                 ->execute(['teacher', $teacherId, $pending['email'], $pending['password'], $pending['name'], $pending['phone']]);
 
             $pdo->prepare('UPDATE pending_teachers SET status = ? WHERE id = ?')->execute(['approved', $id]);
+            $teacher = $pdo->prepare('SELECT * FROM teachers WHERE id = ?');
+            $teacher->execute([$teacherId]);
             $pdo->commit();
-            json_response(['message' => $pending['name'] . ' approved and can now log in!']);
+            json_response([
+                'message' => $pending['name'] . ' approved and can now log in!',
+                'teacher' => $teacher->fetch(),
+            ]);
         }
 
         if ($action === 'reject') {

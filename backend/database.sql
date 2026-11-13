@@ -71,12 +71,13 @@ CREATE TABLE assignments (
   FOREIGN KEY (teacher_id) REFERENCES teachers(id) ON DELETE CASCADE
 ) ENGINE=InnoDB;
 
--- ── Grades — one row per student/subject, 4 quarter scores ─────────────
+-- ── Grades — three displayed quarters; q4 remains for compatibility ───
 CREATE TABLE grades (
   id         INT AUTO_INCREMENT PRIMARY KEY,
   student_id VARCHAR(10) NOT NULL,
   subject    ENUM('math','science','english','filipino','gmrc','ap','writing','mapeh','makabansa','reading_literacy','language') NOT NULL,
   q1 INT DEFAULT 0, q2 INT DEFAULT 0, q3 INT DEFAULT 0, q4 INT DEFAULT 0,
+  observation TEXT NULL,
   UNIQUE KEY uniq_student_subject (student_id, subject),
   FOREIGN KEY (student_id) REFERENCES students(id) ON DELETE CASCADE
 ) ENGINE=InnoDB;
@@ -112,6 +113,9 @@ CREATE TABLE messages (
   is_read    TINYINT(1) DEFAULT 0,
   student_id VARCHAR(10) NULL,
   thread_id  INT NULL,
+  attachment_name VARCHAR(255) NULL,
+  attachment_mime VARCHAR(127) NULL,
+  attachment_data MEDIUMBLOB NULL,
   FOREIGN KEY (student_id) REFERENCES students(id) ON DELETE SET NULL
 ) ENGINE=InnoDB;
 
@@ -124,7 +128,10 @@ CREATE TABLE announcements (
   audience    ENUM('all','teacher','parent') DEFAULT 'all',
   author      VARCHAR(150),
   author_role VARCHAR(20),
-  priority    ENUM('normal','high') DEFAULT 'normal'
+  created_by_user_id BIGINT UNSIGNED NULL,
+  priority    ENUM('normal','high') DEFAULT 'normal',
+  category    VARCHAR(32) NOT NULL DEFAULT 'general',
+  pinned      TINYINT(1) NOT NULL DEFAULT 0
 ) ENGINE=InnoDB;
 
 -- ── Notifications ────────────────────────────────────────────────────────
@@ -233,11 +240,11 @@ INSERT INTO attendance (student_id,present,absent,late,total) VALUES
 ('S006',43,1,1,45),('S007',39,4,2,45),('S008',35,7,3,45),('S009',42,2,1,45),('S010',44,1,0,45);
 
 INSERT INTO messages (from_role,from_id,from_name,to_role,to_id,subject,body,date,time,is_read,student_id,thread_id) VALUES
-('parent','P003','Mr. Juan Dela Cruz','teacher','teacher','Concern about Math performance','Good day Ma''am Santos. I would like to ask about my son Jose Jr.''s performance in Math this quarter. He seems to be struggling with basic addition at home. Can we schedule a parent-teacher meeting this week? Thank you.','2025-01-20','09:30 AM',1,'S003',NULL),
-('teacher','teacher','Ms. Maria Santos','parent','P003','Re: Concern about Math performance','Good day Mr. Dela Cruz! Thank you for reaching out. Jose Jr. is actually doing exceptionally well — he currently holds the highest Math score in Grade 1 at 95 this quarter! I would be happy to meet on Friday at 3:00 PM. Please confirm your availability.','2025-01-21','10:15 AM',1,'S003',1),
-('admin','admin','Principal Roberto Cruz','teacher','teacher','Q3 Grade Submission Reminder','Dear Teachers, This is a reminder that Q3 grades must be submitted by January 31, 2025, 5:00 PM. Please ensure all student records are accurate and complete. Thank you.','2025-01-22','08:00 AM',0,NULL,NULL),
-('parent','P004','Mrs. Rosa Santos','teacher','teacher','Scholarship Application – Progress Report Needed','Good morning Ma''am! We are applying for a scholarship for Ana and we need an updated official progress report. Could you please prepare this at your earliest convenience? We need it by January 28. Thank you very much!','2025-01-24','07:45 AM',0,'S004',NULL),
-('teacher','teacher','Ms. Maria Santos','parent','P005','Attendance Alert: Pedro Lim','Dear Ms. Aileen Lim, I hope this message finds you well. I am writing to inform you that Pedro has been absent 5 times this month, which may affect his quarterly grades. Please let me know if there are any issues we can address together.','2025-01-23','02:00 PM',1,'S005',NULL);
+('parent','P003','Mr. Juan Dela Cruz','teacher','T001','Concern about Math performance','Good day Ma''am Santos. I would like to ask about my son Jose Jr.''s performance in Math this quarter. He seems to be struggling with basic addition at home. Can we schedule a parent-teacher meeting this week? Thank you.','2025-01-20','09:30 AM',1,'S003',NULL),
+('teacher','T001','Ms. Maria Santos','parent','P003','Re: Concern about Math performance','Good day Mr. Dela Cruz! Thank you for reaching out. Jose Jr. is actually doing exceptionally well — he currently holds the highest Math score in Grade 1 at 95 this quarter! I would be happy to meet on Friday at 3:00 PM. Please confirm your availability.','2025-01-21','10:15 AM',1,'S003',1),
+('admin','admin','Principal Roberto Cruz','teacher','T001','Q3 Grade Submission Reminder','Dear Teachers, This is a reminder that Q3 grades must be submitted by January 31, 2025, 5:00 PM. Please ensure all student records are accurate and complete. Thank you.','2025-01-22','08:00 AM',0,NULL,NULL),
+('parent','P004','Mrs. Rosa Santos','teacher','T001','Scholarship Application – Progress Report Needed','Good morning Ma''am! We are applying for a scholarship for Ana and we need an updated official progress report. Could you please prepare this at your earliest convenience? We need it by January 28. Thank you very much!','2025-01-24','07:45 AM',0,'S004',NULL),
+('teacher','T001','Ms. Maria Santos','parent','P005','Attendance Alert: Pedro Lim','Dear Ms. Aileen Lim, I hope this message finds you well. I am writing to inform you that Pedro has been absent 5 times this month, which may affect his quarterly grades. Please let me know if there are any issues we can address together.','2025-01-23','02:00 PM',1,'S005',NULL);
 
 INSERT INTO announcements (title,body,date,audience,author,author_role,priority) VALUES
 ('Q3 Report Cards Now Ready for Pickup','Grade 1, 2, and 3 report cards for the 3rd quarter are now available at the Registrar''s Office. Please bring a valid government-issued ID. Parents must sign the logbook upon claiming. Office hours: Monday to Friday, 8:00 AM to 5:00 PM.','2025-01-25','all','Principal Cruz','admin','high'),
@@ -246,7 +253,7 @@ INSERT INTO announcements (title,body,date,audience,author,author_role,priority)
 ('No Classes – February 25 (EDSA People Power Anniversary)','There will be no classes on Tuesday, February 25, 2025 in observance of the EDSA People Power Revolution Anniversary, a national holiday. Regular classes will resume on Wednesday, February 26, 2025.','2025-01-22','all','Admin Office','admin','normal');
 
 INSERT INTO notifications (title,body,time,type,is_read,role) VALUES
-('Q4 grade submission due','All teachers must complete grade entry by Friday afternoon.','2h ago','high',0,'teacher'),
+('Q3 grade submission due','All teachers must complete grade entry by Friday afternoon.','2h ago','high',0,'teacher'),
 ('New parent message received','A parent has sent a new message about student progress.','5h ago','normal',0,'teacher'),
 ('School news posted','New announcements are now available for all users.','1d ago','normal',0,'all');
 
@@ -265,3 +272,7 @@ INSERT INTO users (role,linked_id,email,password,name,phone,school) VALUES
 ('parent','P009','pcruz@gmail.com','$2b$12$ChuE8gTd93khXRVe/ClaluCJ8jwj6UOB/Tvp3YDhyvn0chVNqwqLW','Mrs. Paz Cruz','09259012345',NULL),
 ('parent','P010','lbautista@gmail.com','$2b$12$ChuE8gTd93khXRVe/ClaluCJ8jwj6UOB/Tvp3YDhyvn0chVNqwqLW','Mr. Leo Bautista','09260123456',NULL),
 ('admin','admin','admin@tracked.edu','$2b$12$ChuE8gTd93khXRVe/ClaluCJ8jwj6UOB/Tvp3YDhyvn0chVNqwqLW','Principal Roberto Cruz',NULL,'Polangui South Central School');
+
+UPDATE announcements
+SET created_by_user_id = (SELECT id FROM users WHERE role = 'admin' AND linked_id = 'admin' ORDER BY id LIMIT 1)
+WHERE author_role = 'admin';
