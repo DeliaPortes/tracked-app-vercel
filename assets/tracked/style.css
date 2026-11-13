@@ -11,6 +11,9 @@
 body{font-family:var(--font);background:var(--bg);color:var(--text);font-size:14px;line-height:1.6;min-height:100vh}
 body:not(.online-ready) #login-page{display:none}
 body.session-restoring #login-page{display:none!important}
+body.session-data-loading #app{pointer-events:none}
+.session-data-loading-message{display:flex;align-items:center;justify-content:center;gap:10px;min-height:180px;color:var(--text2);font-weight:600}
+.session-data-loading-message .login-spinner{margin-right:0;border-color:rgba(42,118,201,.25);border-top-color:var(--blue)}
 .hidden{display:none!important}
 .offline-gate{display:none;position:fixed;inset:0;z-index:5000;background:var(--bg);align-items:center;justify-content:center;padding:24px;text-align:center}
 .offline-gate.visible{display:flex}

@@ -107,6 +107,7 @@ function lockAppOffline() {
   STATE.currentUser = null;
   document.body.classList.remove("online-ready");
   document.body.classList.remove("session-restoring");
+  document.body.classList.remove("session-data-loading");
   document.getElementById("app").style.display = "none";
   document.getElementById("login-page").style.display = "none";
   document.getElementById("offline-gate").classList.add("visible");
@@ -148,10 +149,23 @@ async function restoreSession() {
       user.teacherId = user.teacher_id || user.teacherId || null;
       STATE.currentUser = user;
 
-      await syncStateFromAPI();
+      STATE.students = [];
+      STATE.teachers = [];
+      STATE.parents = [];
+      STATE.classes = [];
+      STATE.grades = {};
+      STATE.gradeDescriptions = {};
+      STATE.attendance = {};
+      STATE.attendanceDays = {};
+      STATE.messages = [];
+      STATE.announcements = [];
+      STATE.assignments = [];
+      STATE.notifications = [];
+      STATE.pendingTeachers = [];
 
       document.getElementById("login-page").style.display = "none";
       document.getElementById("app").style.display = "flex";
+      document.body.classList.add("session-data-loading");
 
       setTopbarAvatar(user);
       document.getElementById("tb-name").textContent = user.name;
@@ -161,8 +175,24 @@ async function restoreSession() {
       buildSidebar(user.role);
       updateUnreadBadge();
       patchScriptWithAPI();
-      nav("dashboard");
-      console.log("[TrackEd] Auto-login from saved token ✓");
+      const content = document.getElementById("content");
+      if (content) {
+        content.innerHTML = '<div class="session-data-loading-message" role="status"><span class="login-spinner" aria-hidden="true"></span><span>Loading your school data…</span></div>';
+      }
+      const restoredUserId = user.id;
+      syncStateFromAPI().then(loaded => {
+        if (String(STATE.currentUser?.id) !== String(restoredUserId)) return;
+        document.body.classList.remove("session-data-loading");
+        if (!loaded) toast("Your session was restored, but school data could not be loaded. Please try again.", "error");
+        nav("dashboard");
+        console.log("[TrackEd] Auto-login from saved token ✓");
+      }).catch(error => {
+        if (String(STATE.currentUser?.id) !== String(restoredUserId)) return;
+        document.body.classList.remove("session-data-loading");
+        console.error("[TrackEd] Could not load school data after restoring the session:", error);
+        toast("Your session was restored, but school data could not be loaded. Please try again.", "error");
+        nav("dashboard");
+      });
       return true;
     } catch (error) {
       console.warn("[TrackEd] Saved token invalid, clearing:", error.message);
@@ -214,6 +244,7 @@ window.doRegisterTeacher = async function() {
 window.doLogout = function() {
   api.logout();
   STATE.currentUser = null;
+  document.body.classList.remove("session-data-loading");
   closeAllModals();
   document.getElementById("app").style.display = "none";
   document.getElementById("login-page").style.display = "grid";

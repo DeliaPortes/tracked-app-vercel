@@ -93,14 +93,18 @@ async function apiFetchRequest(path, options = {}) {
   if (_token) headers["Authorization"] = `Bearer ${_token}`;
 
   let resp;
+  const controller = new AbortController();
+  const requestTimeout = setTimeout(() => controller.abort(), 15000);
 
   try {
     resp = await fetch(`${API_BASE}${path}`, {
       ...options,
+      signal: options.signal || controller.signal,
       headers: { ...headers, ...(options.headers || {}) },
       body: isFormData ? options.body : options.body ? JSON.stringify(options.body) : undefined,
     });
   } catch (error) {
+    clearTimeout(requestTimeout);
     console.error("TrackEd API network/CORS failure:", {
       url: `${API_BASE}${path}`,
       message: error?.message || String(error),
@@ -111,7 +115,12 @@ async function apiFetchRequest(path, options = {}) {
   }
 
   const contentType = resp.headers.get("content-type") || "";
-  const text = await resp.text();
+  let text;
+  try {
+    text = await resp.text();
+  } finally {
+    clearTimeout(requestTimeout);
+  }
 
   if (!contentType.includes("application/json")) {
     console.error("TrackEd API returned non-JSON:", {
@@ -279,6 +288,8 @@ const api = {
   // ── Assignments ───────────────────────────────────────────────────────────
   getAssignments()     { return apiFetch("/assignments"); },
   addAssignment(data)  { return apiFetch("/assignments", { method:"POST", body:data }); },
+  updateAssignment(id,data) { return apiFetch(`/assignments/${id}`, { method:"PUT", body:data }); },
+  deleteAssignment(id) { return apiFetch(`/assignments/${id}`, { method:"DELETE" }); },
 
   // ── Notifications ─────────────────────────────────────────────────────────
   getNotifications()       { return apiFetch("/notifications"); },
@@ -293,6 +304,7 @@ const api = {
 // Called once after login; populates STATE so existing render functions work.
 
 async function syncStateFromAPI() {
+  const syncingUserId = STATE.currentUser?.id;
   try {
     const [students, teachers, parents, classes, grades, gradeDescriptions, attendance, messages, announcements, assignments, notifications, pendingTeachers] =
       await Promise.all([
@@ -310,6 +322,7 @@ async function syncStateFromAPI() {
         api.getPendingTeachers().catch(() => null),
       ]);
 
+    if (String(STATE.currentUser?.id) !== String(syncingUserId)) return;
     if (students)      STATE.students      = _mapStudents(students);
     if (STATE.currentUser?.role === "parent") resolveParentChildId(STATE.currentUser);
     if (teachers)      STATE.teachers      = _mapTeachers(teachers);
@@ -333,9 +346,17 @@ async function syncStateFromAPI() {
       grade: t.grade, section: t.section, appliedDate: t.applied_date, status: t.status,
     }));
 
+    const loadedEndpointCount = [students, teachers, parents, classes, grades, gradeDescriptions, attendance, messages, announcements, assignments, notifications, pendingTeachers]
+      .filter(value => value !== null).length;
+    if (!loadedEndpointCount) {
+      console.warn("[TrackEd] No school data endpoints could be loaded.");
+      return false;
+    }
     console.log("[TrackEd] STATE synced from API ✓");
+    return true;
   } catch (err) {
-    console.warn("[TrackEd] API sync failed — using local STATE data:", err);
+    console.warn("[TrackEd] API sync failed:", err);
+    return false;
   }
 }
 
@@ -404,6 +425,8 @@ function _mapMessages(rows) {
     attachmentUrl: api.resolveMediaUrl(m.attachmentUrl || m.attachment_url || null),
     attachmentName: m.attachmentName || m.attachment_name || null,
     attachmentMimeType: m.attachmentMimeType || m.attachment_mime_type || null,
+    isAlert: m.isAlert === true || m.fromRole === "system" || m.from_role === "system",
+    status: "Sent",
   }));
 }
 
@@ -425,6 +448,7 @@ function _mapAssignments(rows) {
     description: assignment.description,
     assignmentDate: assignment.assignment_date || assignment.assignmentDate,
     dueDate: assignment.due_date || assignment.dueDate || null,
+    workType: assignment.work_type || assignment.workType || "assignment",
     grade: assignment.grade,
     section: assignment.section,
     author: assignment.author,

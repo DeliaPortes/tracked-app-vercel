@@ -103,8 +103,10 @@ function handle_messages($method, $id, $sub) {
     }
 
     if ($method === 'GET') {
-        $stmt = $pdo->prepare('SELECT * FROM messages WHERE to_id = ? OR from_id = ? ORDER BY date DESC, time DESC');
-        $stmt->execute([$user['id'], $user['id']]);
+        $stmt = $pdo->prepare('SELECT * FROM messages
+            WHERE (to_id = ? AND to_role = ?) OR (from_id = ? AND from_role = ?)
+            ORDER BY date DESC, time DESC');
+        $stmt->execute([$user['linked_id'], $user['role'], $user['linked_id'], $user['role']]);
         json_response(array_map(function ($m) {
             $m['read'] = (bool)$m['is_read'];
             unset($m['is_read']);
@@ -124,8 +126,28 @@ function handle_messages($method, $id, $sub) {
         $recipient->execute([$b['toRole'], $b['toId']]);
         $recipientRow = $recipient->fetch();
         if (!$recipientRow) json_error('Recipient not found.', 404);
+        if ($user['role'] === 'teacher' && $b['toRole'] === 'parent' && !can_access_parent($user, $b['toId'])) {
+            json_error('You can only message parents of your students.', 403);
+        }
+        if ($user['role'] === 'parent' && $b['toRole'] === 'teacher') {
+            $relationship = $pdo->prepare('SELECT 1 FROM students WHERE parent_id = ? AND teacher_id = ? LIMIT 1');
+            $relationship->execute([$user['linked_id'], $b['toId']]);
+            if (!$relationship->fetchColumn()) json_error('You can only message your child’s teacher.', 403);
+        }
+        if ($user['role'] !== 'admin' && $b['toRole'] !== 'admin'
+            && !(($user['role'] === 'teacher' && $b['toRole'] === 'parent')
+                || ($user['role'] === 'parent' && $b['toRole'] === 'teacher'))) {
+            json_error('You are not allowed to message this account.', 403);
+        }
         if (!empty($b['studentId']) && !can_access_student($user, $b['studentId'])) {
             json_error('Not allowed.', 403);
+        }
+        if (!empty($b['studentId']) && $b['toRole'] !== 'admin') {
+            $studentRecipient = $pdo->prepare($b['toRole'] === 'parent'
+                ? 'SELECT 1 FROM students WHERE id = ? AND parent_id = ?'
+                : 'SELECT 1 FROM students WHERE id = ? AND teacher_id = ?');
+            $studentRecipient->execute([$b['studentId'], $b['toId']]);
+            if (!$studentRecipient->fetchColumn()) json_error('The selected student is not linked to this recipient.', 403);
         }
         $stmt = $pdo->prepare('INSERT INTO messages (from_role,from_id,from_name,to_role,to_id,subject,body,date,time,is_read,student_id,thread_id)
             VALUES (?,?,?,?,?,?,?,CURDATE(),?,0,?,?)');
@@ -154,8 +176,9 @@ function handle_messages($method, $id, $sub) {
 
     if ($method === 'PATCH' && $sub === 'read') {
         if (!$id) json_error('Message id is required.');
-        $stmt = $pdo->prepare('UPDATE messages SET is_read = 1 WHERE id = ? AND (to_id = ? OR from_id = ?)');
-        $stmt->execute([$id, $user['id'], $user['id']]);
+        $stmt = $pdo->prepare('UPDATE messages SET is_read = 1 WHERE id = ? AND
+            ((to_id = ? AND to_role = ?) OR (from_id = ? AND from_role = ?))');
+        $stmt->execute([$id, $user['linked_id'], $user['role'], $user['linked_id'], $user['role']]);
         json_response(['message' => 'Marked as read.']);
     }
 
