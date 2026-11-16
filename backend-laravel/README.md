@@ -161,6 +161,10 @@ the mobile app's connection to Laravel.
   second while the inbox is open; `GET /api/messages?after=<id>` returns only
   newer messages so teacher-parent and teacher-principal conversations refresh
   without reloading the inbox.
+- `GET /api/messages/recipients` returns only users the signed-in user can
+  contact. Senders can edit their own message text, and either participant can
+  delete a message. The API accepts image and document uploads through the
+  `attachment` field and exposes downloads only to conversation participants.
 - Admin class-performance reports show a separate grade-level table with the
   subjects for that grade. The downloadable performance report is a single PDF
   with a separate table/page for each grade; CSV export is not offered there.
@@ -175,6 +179,12 @@ adds the fields and table required by these features. Apply migrations only
 after verifying that Laravel is configured for the separate
 `tracked_app_laravel` database, and apply the migration to the hosted API
 database as part of deployment.
+
+Message attachments require migrations
+`2026_11_12_000000_add_message_image_path` and
+`2026_11_16_000000_add_message_attachment_metadata`. The Render web entrypoint
+applies only these two migrations to the configured Laravel database; never
+point it at or run them against the legacy PHP database.
 
 - CORS is restricted by `TRACKED_CORS_ALLOWED_ORIGINS`; configure the exact
   production app origins in the hosting provider's environment settings.
@@ -272,8 +282,9 @@ Create two Render services from that GitHub repository and branch:
    for the worker service. Do not commit the key or paste it into an ordinary
    environment variable.
 4. Ensure the hosting PHP image has the `sodium` extension and keep the queue
-   worker running. Do not run `php artisan migrate --force` until you have
-   confirmed the connection targets the separate, empty Laravel schema.
+   worker running. The web entrypoint applies only the two message attachment
+   migrations above; do not run all pending migrations until you have confirmed
+   the connection targets the separate Laravel schema.
 
 Render's web and background worker are separate billable services; review the
 current plan and price in the Render dashboard before creating either service.

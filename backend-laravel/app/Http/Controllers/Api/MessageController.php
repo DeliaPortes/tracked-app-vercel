@@ -7,10 +7,12 @@ use App\Jobs\SendPushNotification;
 use App\Services\StudentAccess;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\URL;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 use Symfony\Component\HttpFoundation\BinaryFileResponse;
 
 class MessageController extends Controller
@@ -37,7 +39,11 @@ class MessageController extends Controller
         return response()->json($messages->map(function (object $message): array {
             $record = (array) $message;
             $record['read'] = (bool) $record['is_read'];
-            $record['image_url'] = $record['image_path']
+            $imagePath = $record['image_path'] ?? null;
+            $record['has_attachment'] = ! empty($imagePath);
+            $record['attachment_name'] = $record['attachment_name'] ?? null;
+            $record['attachment_mime'] = $record['attachment_mime'] ?? null;
+            $record['image_url'] = $imagePath
                 ? URL::temporarySignedRoute('messages.image', now()->addDays(7), ['message' => $record['id']])
                 : null;
             unset($record['is_read']);
@@ -47,17 +53,62 @@ class MessageController extends Controller
         }));
     }
 
+    public function recipients(Request $request): JsonResponse
+    {
+        $user = $request->user();
+        if ($user->role === 'admin') {
+            $allUsers = DB::table('users')
+                ->where('id', '<>', $user->id)
+                ->orderBy('name')
+                ->get(['role', 'linked_id as id', 'name']);
+
+            return response()->json($allUsers);
+        }
+
+        $admins = DB::table('users')
+            ->where('role', 'admin')
+            ->select('role', 'linked_id as id', 'name');
+
+        if ($user->role === 'teacher') {
+            $related = DB::table('users as u')
+                ->join('students as s', 's.parent_id', '=', 'u.linked_id')
+                ->where('u.role', 'parent')
+                ->where('s.teacher_id', $user->linked_id)
+                ->select('u.role', 'u.linked_id as id', 'u.name');
+        } elseif ($user->role === 'parent') {
+            $related = DB::table('users as u')
+                ->join('students as s', 's.teacher_id', '=', 'u.linked_id')
+                ->where('u.role', 'teacher')
+                ->where('s.parent_id', $user->linked_id)
+                ->select('u.role', 'u.linked_id as id', 'u.name');
+        } else {
+            return response()->json([]);
+        }
+
+        return response()->json($admins->union($related)->orderBy('name')->get());
+    }
+
     public function store(Request $request, StudentAccess $students): JsonResponse
     {
         $data = $request->validate([
             'toRole' => ['required', Rule::in(['teacher', 'parent', 'admin'])],
             'toId' => ['required', 'string', 'max:20'],
             'subject' => ['required', 'string', 'max:255'],
-            'body' => ['nullable', 'string', 'required_without:image'],
+            'body' => ['nullable', 'string', 'required_without_all:attachment,image'],
+            'attachment' => ['sometimes', 'nullable', 'file', 'max:4096'],
             'image' => ['sometimes', 'nullable', 'image', 'mimes:jpeg,jpg,png,gif,webp', 'max:5120'],
             'studentId' => ['sometimes', 'nullable', 'string', 'exists:students,id'],
             'thread' => ['sometimes', 'nullable', 'integer', 'min:1'],
         ]);
+        $attachment = $request->file('attachment') ?? $request->file('image');
+        $attachmentName = $attachment ? $this->safeAttachmentName($attachment->getClientOriginalName()) : null;
+        $attachmentMime = $attachment?->getMimeType();
+        if ($attachment && ! $this->isSupportedAttachment($attachment, $attachmentMime)) {
+            throw ValidationException::withMessages([
+                'attachment' => 'Supported attachments are images, PDF, Word, Excel, PowerPoint, or text files.',
+            ]);
+        }
+
         $recipient = DB::table('users')
             ->where('role', $data['toRole'])
             ->where('linked_id', $data['toId'])
@@ -95,8 +146,6 @@ class MessageController extends Controller
             }
         }
 
-        $imagePath = $request->file('image')?->store('message-images', 'local');
-        abort_if($request->hasFile('image') && ! $imagePath, 500, 'The image could not be stored.');
         $id = DB::table('messages')->insertGetId([
             'from_role' => $user->role,
             'from_id' => $user->linked_id,
@@ -110,8 +159,27 @@ class MessageController extends Controller
             'is_read' => false,
             'student_id' => $data['studentId'] ?? null,
             'thread_id' => $data['thread'] ?? null,
-            'image_path' => $imagePath,
+            'image_path' => null,
+            'attachment_name' => null,
+            'attachment_mime' => null,
         ]);
+        $attachmentPath = $attachment?->storeAs("message-attachments/{$id}", $attachmentName, 'local');
+        if ($attachment && ! $attachmentPath) {
+            DB::table('messages')->where('id', $id)->delete();
+            abort(500, 'The attachment could not be stored.');
+        }
+        if ($attachmentPath) {
+            $updated = DB::table('messages')->where('id', $id)->update([
+                'image_path' => $attachmentPath,
+                'attachment_name' => $attachmentName,
+                'attachment_mime' => $attachmentMime,
+            ]);
+            if (! $updated) {
+                Storage::disk('local')->delete($attachmentPath);
+                DB::table('messages')->where('id', $id)->delete();
+                abort(500, 'The attachment metadata could not be saved.');
+            }
+        }
 
         DB::table('device_tokens')
             ->where('user_id', $recipient->id)
@@ -124,12 +192,39 @@ class MessageController extends Controller
 
         return response()->json([
             'id' => $id,
-            'image_url' => $imagePath
+            'image_url' => $attachmentPath
                 ? URL::temporarySignedRoute('messages.image', now()->addDays(7), ['message' => $id])
                 : null,
+            'has_attachment' => (bool) $attachmentPath,
+            'attachment_name' => $attachmentName,
+            'attachment_mime' => $attachmentMime,
             'message' => 'Message sent.',
             'delivery' => 'in_app',
         ], 201);
+    }
+
+    public function update(Request $request, string $message): JsonResponse
+    {
+        $data = $request->validate([
+            'body' => ['present', 'nullable', 'string'],
+        ]);
+        $user = $request->user();
+        $record = DB::table('messages')
+            ->where('id', $message)
+            ->where('from_role', $user->role)
+            ->where('from_id', $user->linked_id)
+            ->first(['image_path']);
+        abort_if(! $record, 404, 'Message not found or you are not its sender.');
+        $body = $data['body'] ?? '';
+        abort_if(trim($body) === '' && ! $record->image_path, 422, 'A message or attachment is required.');
+
+        DB::table('messages')
+            ->where('id', $message)
+            ->where('from_role', $user->role)
+            ->where('from_id', $user->linked_id)
+            ->update(['body' => $body]);
+
+        return response()->json(['message' => 'Message updated.']);
     }
 
     public function markRead(Request $request, string $message): JsonResponse
@@ -153,15 +248,28 @@ class MessageController extends Controller
         return response()->json(['message' => 'Marked as read.']);
     }
 
+    public function showAttachment(Request $request, string $message): BinaryFileResponse
+    {
+        $user = $request->user();
+        $record = DB::table('messages')
+            ->where('id', $message)
+            ->first(['from_role', 'from_id', 'to_role', 'to_id', 'image_path', 'attachment_name', 'attachment_mime']);
+        abort_if(! $record, 404, 'Message not found.');
+        $isSender = $record->from_role === $user->role && $record->from_id === $user->linked_id;
+        $isRecipient = $record->to_role === $user->role && $record->to_id === $user->linked_id;
+        abort_unless($isSender || $isRecipient, 403, 'Not allowed.');
+
+        return $this->attachmentResponse($record, 'private, no-store');
+    }
+
     public function showImage(string $message): BinaryFileResponse
     {
-        $record = DB::table('messages')->where('id', $message)->first(['image_path']);
-        abort_if(! $record || ! $record->image_path, 404, 'Image not found.');
-        abort_unless(Storage::disk('local')->exists($record->image_path), 404, 'Image not found.');
+        $record = DB::table('messages')
+            ->where('id', $message)
+            ->first(['image_path', 'attachment_name', 'attachment_mime']);
+        abort_if(! $record, 404, 'Message not found.');
 
-        return response()->file(Storage::disk('local')->path($record->image_path), [
-            'Cache-Control' => 'private, max-age=3600',
-        ]);
+        return $this->attachmentResponse($record, 'private, max-age=3600');
     }
 
     public function destroy(Request $request, string $message): JsonResponse
@@ -186,5 +294,67 @@ class MessageController extends Controller
         DB::table('messages')->where('id', $message)->delete();
 
         return response()->json(['message' => 'Message deleted.']);
+    }
+
+    private function attachmentResponse(object $record, string $cacheControl): BinaryFileResponse
+    {
+        abort_if(! $record->image_path, 404, 'Message has no attachment.');
+        abort_unless(Storage::disk('local')->exists($record->image_path), 404, 'Attachment not found.');
+
+        $mime = $record->attachment_mime ?: Storage::disk('local')->mimeType($record->image_path) ?: 'application/octet-stream';
+        $filename = $this->safeAttachmentName($record->attachment_name ?: basename($record->image_path));
+        $disposition = str_starts_with($mime, 'image/') ? 'inline' : 'attachment';
+
+        return response()->file(Storage::disk('local')->path($record->image_path), [
+            'Content-Type' => $mime,
+            'Content-Disposition' => $disposition.'; filename="'.$filename.'"',
+            'X-Content-Type-Options' => 'nosniff',
+            'Cache-Control' => $cacheControl,
+        ]);
+    }
+
+    private function safeAttachmentName(string $name): string
+    {
+        $name = basename(str_replace('\\', '/', $name));
+        $name = preg_replace('/[\r\n"\\\\]/', '_', $name) ?? 'attachment';
+
+        return mb_strimwidth($name !== '' ? $name : 'attachment', 0, 255, '');
+    }
+
+    private function isSupportedAttachment(UploadedFile $file, ?string $mime): bool
+    {
+        $allowedTypes = [
+            'jpg' => ['image/jpeg'],
+            'jpeg' => ['image/jpeg'],
+            'png' => ['image/png'],
+            'gif' => ['image/gif'],
+            'webp' => ['image/webp'],
+            'pdf' => ['application/pdf'],
+            'doc' => ['application/msword', 'application/x-ole-storage'],
+            'docx' => [
+                'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+                'application/zip',
+                'application/x-zip',
+                'application/x-zip-compressed',
+            ],
+            'xls' => ['application/vnd.ms-excel', 'application/x-ole-storage'],
+            'xlsx' => [
+                'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+                'application/zip',
+                'application/x-zip',
+                'application/x-zip-compressed',
+            ],
+            'ppt' => ['application/vnd.ms-powerpoint', 'application/x-ole-storage'],
+            'pptx' => [
+                'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+                'application/zip',
+                'application/x-zip',
+                'application/x-zip-compressed',
+            ],
+            'txt' => ['text/plain'],
+        ];
+        $extension = strtolower($file->getClientOriginalExtension());
+
+        return isset($allowedTypes[$extension]) && in_array($mime, $allowedTypes[$extension], true);
     }
 }

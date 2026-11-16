@@ -9,6 +9,13 @@ if [ "$port" != "10000" ]; then
         /etc/apache2/sites-available/000-default.conf
 fi
 
+if [ "${1:-}" = "apache2-foreground" ]; then
+    php artisan migrate --force \
+        --path=database/migrations/2026_11_12_000000_add_message_image_path.php
+    php artisan migrate --force \
+        --path=database/migrations/2026_11_16_000000_add_message_attachment_metadata.php
+fi
+
 if [ -n "${TRACKED_INITIAL_ADMIN_NAME:-}" ] \
     || [ -n "${TRACKED_INITIAL_ADMIN_EMAIL:-}" ] \
     || [ -n "${TRACKED_INITIAL_ADMIN_PASSWORD:-}" ]; then
