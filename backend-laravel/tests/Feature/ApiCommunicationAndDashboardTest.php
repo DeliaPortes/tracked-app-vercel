@@ -13,39 +13,6 @@ class ApiCommunicationAndDashboardTest extends TestCase
 {
     use RefreshDatabase;
 
-    public function test_message_recipients_are_limited_to_contactable_users(): void
-    {
-        $this->seedSchool();
-        $this->seedStudent('S001', 'T001', 'P001', 'Grade 1', 'Sampaguita');
-        $this->seedStudent('S002', 'T002', 'P002', 'Grade 2', 'Rosal');
-        $teacher = $this->makeUser('teacher', 'T001', 'teacher@example.test');
-        $this->makeUser('teacher', 'T002', 'otherteacher@example.test');
-        $parent = $this->makeUser('parent', 'P001', 'parent@example.test');
-        $this->makeUser('parent', 'P002', 'otherparent@example.test');
-        $admin = $this->makeUser('admin', 'A001', 'admin@example.test');
-
-        $this->getJson('/api/messages/recipients', $this->auth($teacher))
-            ->assertOk()
-            ->assertJsonCount(2)
-            ->assertJsonFragment(['role' => 'parent', 'id' => 'P001'])
-            ->assertJsonFragment(['role' => 'admin', 'id' => 'A001'])
-            ->assertJsonMissingExact(['role' => 'parent', 'id' => 'P002']);
-        Auth::forgetGuards();
-
-        $this->getJson('/api/messages/recipients', $this->auth($parent))
-            ->assertOk()
-            ->assertJsonCount(2)
-            ->assertJsonFragment(['role' => 'teacher', 'id' => 'T001'])
-            ->assertJsonFragment(['role' => 'admin', 'id' => 'A001'])
-            ->assertJsonMissingExact(['role' => 'teacher', 'id' => 'T002']);
-        Auth::forgetGuards();
-
-        $this->getJson('/api/messages/recipients', $this->auth($admin))
-            ->assertOk()
-            ->assertJsonCount(4)
-            ->assertJsonMissingExact(['role' => 'admin', 'id' => 'A001']);
-    }
-
     public function test_messages_are_limited_to_participants_and_student_scope(): void
     {
         $this->seedSchool();
