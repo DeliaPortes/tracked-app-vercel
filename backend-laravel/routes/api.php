@@ -117,6 +117,7 @@ Route::middleware('auth:sanctum')->group(function () {
         ->middleware('role:teacher')
         ->whereNumber('assignment');
 
+    Route::get('/messages/recipients', [MessageController::class, 'recipients']);
     Route::get('/messages', [MessageController::class, 'index']);
     Route::post('/messages', [MessageController::class, 'store']);
     Route::patch('/messages/{message}/read', [MessageController::class, 'markRead']);
