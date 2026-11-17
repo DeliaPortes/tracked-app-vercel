@@ -65,6 +65,41 @@ class MessageController extends Controller
         }));
     }
 
+    public function recipients(Request $request): JsonResponse
+    {
+        $user = $request->user();
+        if ($user->role === 'admin') {
+            $recipients = DB::table('users')
+                ->where('id', '<>', $user->id)
+                ->orderBy('name')
+                ->get(['role', 'linked_id as id', 'name']);
+
+            return response()->json($recipients);
+        }
+
+        $admins = DB::table('users')
+            ->where('role', 'admin')
+            ->select('role', 'linked_id as id', 'name');
+
+        if ($user->role === 'teacher') {
+            $related = DB::table('users as u')
+                ->join('students as s', 's.parent_id', '=', 'u.linked_id')
+                ->where('u.role', 'parent')
+                ->where('s.teacher_id', $user->linked_id)
+                ->select('u.role', 'u.linked_id as id', 'u.name');
+        } elseif ($user->role === 'parent') {
+            $related = DB::table('users as u')
+                ->join('students as s', 's.teacher_id', '=', 'u.linked_id')
+                ->where('u.role', 'teacher')
+                ->where('s.parent_id', $user->linked_id)
+                ->select('u.role', 'u.linked_id as id', 'u.name');
+        } else {
+            return response()->json([]);
+        }
+
+        return response()->json($admins->union($related)->orderBy('name')->get());
+    }
+
     public function store(
         Request $request,
         StudentAccess $students,

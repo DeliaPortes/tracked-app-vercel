@@ -50,7 +50,7 @@ class GradeController extends Controller
         $observations = $body['observations'] ?? [];
         $finalObservations = $body['finalObservations'] ?? [];
         Validator::make(['grades' => $gradeRows], [
-            'grades' => ['required', 'array'],
+            'grades' => ['present', 'array'],
             'grades.*' => ['required', 'array'],
             'grades.*.*' => ['required', 'array', 'size:4'],
             'grades.*.*.*' => ['required', 'integer', 'between:0,100'],

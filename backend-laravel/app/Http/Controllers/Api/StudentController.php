@@ -23,6 +23,10 @@ class StudentController extends Controller
             ->orderBy('name')
             ->get();
 
+        $students->each(function ($student): void {
+            $student->parent_account_registered = (bool) $student->parent_account_registered;
+        });
+
         return response()->json($students);
     }
 

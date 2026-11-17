@@ -6,6 +6,7 @@ RUN apt-get update \
     && usermod --append --groups render-secrets www-data \
     && docker-php-ext-install mbstring pdo_mysql sodium opcache \
     && a2enmod rewrite headers \
+    && printf 'upload_max_filesize=5M\npost_max_size=6M\n' > /usr/local/etc/php/conf.d/tracked-uploads.ini \
     && rm -rf /var/lib/apt/lists/*
 
 COPY --from=composer:2 /usr/bin/composer /usr/bin/composer
