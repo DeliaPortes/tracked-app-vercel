@@ -235,6 +235,60 @@ class ApiCommunicationAndDashboardTest extends TestCase
             ->assertJsonPath('0.body', 'Bring your notebook.');
     }
 
+    public function test_conversation_deletion_removes_only_the_selected_participant_pair(): void
+    {
+        $this->seedSchool();
+        $this->seedStudent('S001', 'T001', 'P001', 'Grade 1', 'Sampaguita');
+        $teacher = $this->makeUser('teacher', 'T001', 'teacher@example.test');
+        $parent = $this->makeUser('parent', 'P001', 'parent@example.test');
+        Storage::fake('local');
+        $attachmentPath = 'message-attachments/selected/photo.png';
+        Storage::disk('local')->put($attachmentPath, 'image');
+
+        DB::table('messages')->insert([
+            [
+                'from_role' => 'teacher', 'from_id' => 'T001', 'from_name' => 'Teacher One',
+                'to_role' => 'parent', 'to_id' => 'P001', 'subject' => 'Selected outgoing',
+                'body' => 'Message from teacher.', 'date' => '2026-10-28', 'time' => '09:00 AM',
+                'is_read' => false, 'student_id' => 'S001', 'image_path' => $attachmentPath,
+            ],
+            [
+                'from_role' => 'parent', 'from_id' => 'P001', 'from_name' => 'Parent One',
+                'to_role' => 'teacher', 'to_id' => 'T001', 'subject' => 'Selected reply',
+                'body' => 'Reply from parent.', 'date' => '2026-10-28', 'time' => '10:00 AM',
+                'image_path' => null,
+                'is_read' => false, 'student_id' => 'S001',
+            ],
+            [
+                'from_role' => 'teacher', 'from_id' => 'T002', 'from_name' => 'Teacher Two',
+                'to_role' => 'parent', 'to_id' => 'P001', 'subject' => 'Other teacher',
+                'body' => 'A different conversation.', 'date' => '2026-10-28', 'time' => '11:00 AM',
+                'image_path' => null,
+                'is_read' => false, 'student_id' => null,
+            ],
+            [
+                'from_role' => 'teacher', 'from_id' => 'T001', 'from_name' => 'Teacher One',
+                'to_role' => 'parent', 'to_id' => 'P002', 'subject' => 'Other parent',
+                'body' => 'Another parent conversation.', 'date' => '2026-10-28', 'time' => '12:00 PM',
+                'image_path' => null,
+                'is_read' => false, 'student_id' => null,
+            ],
+        ]);
+
+        $this->deleteJson('/api/messages?partnerRole=teacher&partnerId=T001', [], $this->auth($parent))
+            ->assertOk()
+            ->assertExactJson(['message' => 'Conversation deleted.', 'deleted' => 2]);
+        Storage::disk('local')->assertMissing($attachmentPath);
+        $this->assertDatabaseCount('messages', 2);
+        $this->assertDatabaseHas('messages', ['subject' => 'Other teacher']);
+        $this->assertDatabaseHas('messages', ['subject' => 'Other parent']);
+        Auth::forgetGuards();
+
+        $this->deleteJson('/api/messages?partnerRole=teacher&partnerId=T001', [], $this->auth($teacher))
+            ->assertOk()
+            ->assertExactJson(['message' => 'Conversation deleted.', 'deleted' => 0]);
+    }
+
     public function test_message_recipients_are_scoped_and_participants_can_edit_and_delete(): void
     {
         $this->seedSchool();

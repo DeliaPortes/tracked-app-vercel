@@ -725,7 +725,7 @@ function buildSidebar(role){
           <div style="font-size:11px;color:var(--text3);text-transform:capitalize">${u.role}</div>
         </div>
       </button>
-      <button class="nav-link" onclick="doLogout()" style="color:var(--red)">
+      <button class="nav-link" data-signout-button onclick="doLogout()" style="color:var(--red)">
         <svg viewBox="0 0 24 24" fill="currentColor" style="width:16px;height:16px;color:var(--red)"><path d="M17 7l-1.41 1.41L18.17 11H8v2h10.17l-2.58 2.58L17 17l5-5-5-5zM4 5h8V3H4c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h8v-2H4V5z"/></svg>
         <span>Sign Out</span>
       </button>
@@ -2252,13 +2252,22 @@ function pgGrades(el){
                   ? `<select class="grade-cell ${changed[key]?'changed':''}" data-sid="${s.id}" data-sub="${sub}" data-qi="${activeQ}" onchange="onGradeChange(this,'${key}')"><option value="0" ${gradeDisplay(s,sc)==='—'?'selected':''}>—</option>${grade1Scale.map(level=>`<option value="${level.value}" ${gradeDisplay(s,sc)===level.letter?'selected':''}>${level.letter}</option>`).join('')}</select>`
                   : `<input class="grade-cell ${changed[key]?'changed':''}" type="number" min="0" max="100" value="${sc}" data-sid="${s.id}" data-sub="${sub}" data-qi="${activeQ}" onchange="onGradeChange(this,'${key}')">`}</td>`;
               }).join('')}
-              <td><strong style="color:${gradeColor(s,ov)}">${gradeDisplay(s,ov)}</strong>${honors?`<div class="txs mt-4" style="color:var(--gold)">${honors.icon} ${honors.label}</div>`:''}</td>
+              <td><strong style="color:${gradeColor(s,ov)}">${gradeDisplay(s,ov)}</strong>${honors?`<div class="txs mt-4" style="color:var(--gold)">${honors.icon} ${honors.label}</div>`:''}${isParent&&description?`<div class="txs tm mt-4">${escapeAssignmentText(description)}</div>`:''}</td>
               ${grade1View?'':`<td><span class="badge ${ov?gbadge(ov):'bg-gray'}">${glabel(ov)}</span></td>`}
             </tr>`;
           }).join('')}
         </tbody>
       </table>
-    </div>`}`;
+    </div>`}
+    ${isParent&&grade1View?`<div class="card mt-16">
+      <div class="card-title">Grade 1 Descriptive Grading Scale</div>
+      <div style="display:grid;gap:12px">
+        ${grade1Scale.map(level=>`<div class="flex gap-12" style="align-items:flex-start">
+          <span class="badge bg-blue">${level.letter}</span>
+          <div><div class="fw7">${level.name}</div><div class="txs tm">${level.description}</div></div>
+        </div>`).join('')}
+      </div>
+    </div>`:''}`;
 
     el.querySelectorAll('.tab-btn[data-qi]').forEach(btn=>{
       btn.onclick=()=>{ activeQ=parseInt(btn.dataset.qi); changed={}; render(); };
@@ -2591,10 +2600,47 @@ async function loadPhilippineHoliday(isoDate){
 /* ════════════════════════════════════════
    MESSAGES PAGE — fully functional inbox
    ════════════════════════════════════════ */
+function messageArchiveStorageKey(user){
+  if(!user) return null;
+  const identity=user.account_id||user.id;
+  return `sg_archived_messages_${encodeURIComponent(user.role)}_${encodeURIComponent(String(identity))}`;
+}
+
+function conversationArchiveKey(role,partnerId){
+  return `conversation-${role}:${partnerId}`;
+}
+
+function loadArchivedMessages(user){
+  const key=messageArchiveStorageKey(user);
+  if(!key) return [];
+  try{
+    const stored=JSON.parse(localStorage.getItem(key)||'[]');
+    if(!Array.isArray(stored)) throw new Error('Stored archived-message data is invalid.');
+    return stored.filter(item=>typeof item==='string');
+  }catch(error){
+    console.warn('[TrackEd] Could not load archived messages:',error);
+    return [];
+  }
+}
+
+function persistArchivedMessages(user){
+  const key=messageArchiveStorageKey(user);
+  if(!key) return false;
+  try{
+    localStorage.setItem(key,JSON.stringify(STATE.archivedMessages||[]));
+    return true;
+  }catch(error){
+    console.error('[TrackEd] Could not save archived messages:',error);
+    toast('Archive changes could not be saved on this device.','error');
+    return false;
+  }
+}
+
 function pgMessages(el){
   el = el || document.getElementById('content');
 
   const u = STATE.currentUser;
+  STATE.archivedMessages=loadArchivedMessages(u);
   let searchQ = '';
   let activePartnerId = null;
   let activePartnerRole = null;
@@ -2653,7 +2699,6 @@ function pgMessages(el){
   function getThreads(){
     const all = STATE.messages.filter(m =>
       !m.isAlert &&
-      !(STATE.archivedMessages||[]).includes('message-'+m.id) &&
       ((m.toRole === u.role && m.toId === u.id) ||
        (m.fromRole === u.role && m.fromId === u.id))
     );
@@ -2697,9 +2742,12 @@ function pgMessages(el){
       t.lastMsg = t.messages[t.messages.length - 1];
     });
 
-    let threads = Object.values(threadMap).filter(t => showArchived
-      ? (STATE.archivedMessages||[]).includes(t.partnerId)
-      : !(STATE.archivedMessages||[]).includes(t.partnerId));
+    let threads = Object.values(threadMap).filter(t => {
+      const archived=(STATE.archivedMessages||[]).includes(conversationArchiveKey(t.partnerRole,t.partnerId))||
+        (STATE.archivedMessages||[]).includes(String(t.partnerId))||
+        t.messages.some(message=>(STATE.archivedMessages||[]).includes(`message-${message.id}`));
+      return showArchived ? archived : !archived;
+    });
 
     if (searchQ) {
       const q = searchQ.toLowerCase();
@@ -2762,7 +2810,7 @@ function pgMessages(el){
           const isActive = String(t.partnerId) === String(activePartnerId) && t.partnerRole === activePartnerRole;
 
           return `
-            <div class="msg-thread-row" onclick="openThread('${t.partnerId}','${t.partnerRole}')"
+            <div class="msg-thread-row" data-partner-id="${escapeAssignmentText(String(t.partnerId))}" data-partner-role="${escapeAssignmentText(t.partnerRole)}" role="button" tabindex="0" aria-label="Open conversation with ${escapeAssignmentText(t.partnerName)}"
               style="padding:14px 16px;border-bottom:1px solid var(--border);cursor:pointer;
               display:flex;align-items:center;gap:12px;
               background:${isActive ? 'var(--green-l)' : 'white'};transition:background .1s"
@@ -2805,7 +2853,154 @@ function pgMessages(el){
 
             </div>`;
         }).join('');
+
+    list.querySelectorAll('.msg-thread-row').forEach(row=>{
+      let timer=null;
+      let start=null;
+      let suppressClickUntil=0;
+      const partnerId=row.dataset.partnerId;
+      const partnerRole=row.dataset.partnerRole;
+      const openActions=()=>{
+        suppressClickUntil=Date.now()+1000;
+        const thread=getThreads().find(item=>
+          String(item.partnerId)===String(partnerId)&&item.partnerRole===partnerRole);
+        if(thread) window.openConversationActions(partnerId,partnerRole,thread.partnerName);
+      };
+      row.addEventListener('click',event=>{
+        if(Date.now()<suppressClickUntil){
+          event.preventDefault();
+          event.stopPropagation();
+          return;
+        }
+        openThread(partnerId,partnerRole);
+      });
+      row.addEventListener('keydown',event=>{
+        if(event.key==='Enter'||event.key===' '){
+          event.preventDefault();
+          openThread(partnerId,partnerRole);
+        }
+      });
+      row.addEventListener('touchstart',event=>{
+        const touch=event.touches[0];
+        if(!touch) return;
+        start={x:touch.clientX,y:touch.clientY};
+        timer=setTimeout(()=>{timer=null;openActions();},600);
+      },{passive:true});
+      row.addEventListener('touchmove',event=>{
+        const touch=event.touches[0];
+        if(!start||!touch) return;
+        if(Math.abs(touch.clientX-start.x)>10||Math.abs(touch.clientY-start.y)>10){
+          if(timer) clearTimeout(timer);
+          timer=null;
+          start=null;
+        }
+      },{passive:true});
+      ['touchend','touchcancel'].forEach(eventName=>row.addEventListener(eventName,()=>{
+        if(timer) clearTimeout(timer);
+        timer=null;
+        start=null;
+      },{passive:true}));
+      row.addEventListener('contextmenu',event=>{
+        event.preventDefault();
+        if(Date.now()>=suppressClickUntil) openActions();
+      });
+    });
   }
+
+  function getConversationMessages(partnerId,partnerRole){
+    return STATE.messages.filter(message=>
+      !message.isAlert&&(
+        (message.fromRole===u.role&&String(message.fromId)===String(u.id)&&
+          message.toRole===partnerRole&&String(message.toId)===String(partnerId))||
+        (message.toRole===u.role&&String(message.toId)===String(u.id)&&
+          message.fromRole===partnerRole&&String(message.fromId)===String(partnerId))
+      )
+    );
+  }
+
+  function isConversationArchived(partnerId,partnerRole,messages){
+    const archived=STATE.archivedMessages||[];
+    return archived.includes(conversationArchiveKey(partnerRole,partnerId))||
+      archived.includes(String(partnerId))||
+      messages.some(message=>archived.includes(`message-${message.id}`));
+  }
+
+  window.openConversationActions=function(partnerId,partnerRole,partnerName){
+    const messages=getConversationMessages(partnerId,partnerRole);
+    const isArchived=isConversationArchived(partnerId,partnerRole,messages);
+    const overlay=openModal(`
+      <div class="modal-header"><div class="modal-title">${escapeAssignmentText(partnerName)}</div><button class="modal-close" onclick="closeModal()">✕</button></div>
+      <div class="modal-footer">
+        <button class="btn btn-secondary" type="button" data-conversation-action="archive">${isArchived?'Move to Inbox':'Archive'}</button>
+        <button class="btn btn-danger" type="button" data-conversation-action="delete">Delete Conversation</button>
+      </div>`);
+    overlay.querySelector('[data-conversation-action="archive"]')?.addEventListener('click',()=>{
+      closeModal();
+      (isArchived?window.unarchiveConversation:window.archiveConversation)(partnerId,partnerRole);
+    });
+    overlay.querySelector('[data-conversation-action="delete"]')?.addEventListener('click',()=>{
+      closeModal();
+      window.deleteConversation(partnerId,partnerRole,partnerName);
+    });
+  };
+
+  window.archiveConversation=function(partnerId,partnerRole){
+    const messages=getConversationMessages(partnerId,partnerRole);
+    const original=[...(STATE.archivedMessages||[])];
+    const messageKeys=new Set(messages.map(message=>`message-${message.id}`));
+    STATE.archivedMessages=(STATE.archivedMessages||[]).filter(item=>
+      !messageKeys.has(item)&&item!==String(partnerId));
+    const key=conversationArchiveKey(partnerRole,partnerId);
+    if(!STATE.archivedMessages.includes(key)) STATE.archivedMessages.push(key);
+    if(!persistArchivedMessages(u)){STATE.archivedMessages=original;return;}
+    renderThreadRows();
+    toast('Conversation archived.');
+  };
+
+  window.unarchiveConversation=function(partnerId,partnerRole){
+    const messages=getConversationMessages(partnerId,partnerRole);
+    const messageKeys=new Set(messages.map(message=>`message-${message.id}`));
+    const original=[...(STATE.archivedMessages||[])];
+    STATE.archivedMessages=(STATE.archivedMessages||[]).filter(item=>
+      item!==conversationArchiveKey(partnerRole,partnerId)&&
+      item!==String(partnerId)&&
+      !messageKeys.has(item));
+    if(!persistArchivedMessages(u)){STATE.archivedMessages=original;return;}
+    renderThreadRows();
+    toast('Conversation moved back to your inbox.');
+  };
+
+  window.deleteConversation=function(partnerId,partnerRole,partnerName){
+    showConfirm('Delete Conversation',
+      `Permanently delete the conversation with <strong>${escapeAssignmentText(partnerName)}</strong>? This cannot be undone.`,
+      async()=>{
+        const messages=getConversationMessages(partnerId,partnerRole);
+        const hasSavedMessages=messages.some(message=>
+          Number.isSafeInteger(Number(message.id))&&message.status!=='failed');
+        if(hasSavedMessages&&(typeof api==='undefined'||!api.hasToken())){
+          throw new Error('Sign in to delete this server-saved conversation.');
+        }
+        if(typeof api!=='undefined'&&api.hasToken()){
+          await api.deleteConversation(partnerRole,partnerId);
+        }
+        messages.forEach(message=>{
+          if(message.imageUrl?.startsWith('blob:')) URL.revokeObjectURL(message.imageUrl);
+        });
+        STATE.messages=STATE.messages.filter(message=>!messages.includes(message));
+        const messageKeys=new Set(messages.map(message=>`message-${message.id}`));
+        STATE.archivedMessages=(STATE.archivedMessages||[]).filter(item=>
+          item!==conversationArchiveKey(partnerRole,partnerId)&&
+          item!==String(partnerId)&&
+          !messageKeys.has(item));
+        const archiveSaved=persistArchivedMessages(u);
+        if(activePartnerId===String(partnerId)&&activePartnerRole===partnerRole) closeMessageDetail();
+        updateUnreadBadge();
+        buildSidebar(u.role);
+        renderThreadRows();
+        toast(archiveSaved?'Conversation deleted.':'Conversation deleted, but the Archived list could not be updated on this device.',
+          archiveSaved?'success':'error');
+      });
+  };
 
   window.openAlertMessage = function(alertId){
     const a = STATE.messages.find(m=>m.id===alertId && m.isAlert);
@@ -2889,7 +3084,7 @@ function pgMessages(el){
       const bodyHtml = escapeAssignmentText(m.body||'').replace(/\n/g, '<br>');
 
       return `
-        <div class="msg-message-row" data-message-id="${escapeAssignmentText(String(m.id))}" data-own="${isMine&&m.status!=='sending'&&Number.isSafeInteger(Number(m.id))?'true':'false'}"
+        <div class="msg-message-row" data-message-id="${escapeAssignmentText(String(m.id))}" data-own="${isMine&&m.status!=='sending'&&(Number.isSafeInteger(Number(m.id))||m.status==='failed')?'true':'false'}"
           style="display:flex;flex-direction:column;align-items:${isMine ? 'flex-end' : 'flex-start'};margin-bottom:12px;padding:0 8px">
 
           <div class="msg-bubble-wrap" style="${isMine ? 'flex-direction:row-reverse' : ''}">
@@ -2897,7 +3092,7 @@ function pgMessages(el){
             <div class="msg-message-content">
               ${attachmentHtml}
               ${bodyHtml?`<div class="msg-bubble ${isMine ? 'outgoing' : 'incoming'}">${bodyHtml}</div>`:''}
-              <div class="msg-bubble-meta" style="text-align:${isMine ? 'right' : 'left'}">${escapeAssignmentText(m.time || '')}${deliveryLabel ? ` · <span class="msg-delivery-status ${m.status==='failed'?'failed':''}" aria-live="polite">${deliveryLabel}</span>` : ''}${isMine && m.status==='failed' ? ` <button class="msg-retry-btn" onclick="retryOutgoingMessage(${JSON.stringify(m.id)})">Retry</button>` : ''}${isMine && m.status!=='sending' && Number.isSafeInteger(Number(m.id)) ? ` <button class="msg-delete-btn" onclick="deleteMessage(${JSON.stringify(m.id)},${JSON.stringify(partnerId)})" aria-label="Delete message" title="Delete message">🗑</button>` : ''}</div>
+              <div class="msg-bubble-meta" style="text-align:${isMine ? 'right' : 'left'}">${escapeAssignmentText(m.time || '')}${deliveryLabel ? ` · <span class="msg-delivery-status ${m.status==='failed'?'failed':''}" aria-live="polite">${deliveryLabel}</span>` : ''}${isMine && m.status==='failed' ? ` <button class="msg-retry-btn" onclick="retryOutgoingMessage(${JSON.stringify(m.id)})">Retry</button>` : ''}</div>
             </div>
           </div>
         </div>`;
@@ -2915,12 +3110,6 @@ function pgMessages(el){
             <div class="msg-contact-name">${escapeAssignmentText(thread.partnerName)}</div>
             <div class="msg-panel-meta">${thread.messages.length} message${thread.messages.length===1?'':'s'} in this conversation</div>
           </div>
-        </div>
-        <div class="msg-panel-actions">
-          ${showArchived
-            ? `<button class="btn btn-secondary btn-xs" onclick="unarchiveThreadPartner('${partnerId}')" title="Unarchive conversation">Unarchive</button>`
-            : `<button class="btn btn-secondary btn-xs" onclick="archiveThreadPartner('${partnerId}')" title="Archive conversation">📁 Archive</button>`}
-          <button class="btn btn-secondary btn-xs" onclick="deleteThreadPartner('${partnerId}')" title="Delete conversation">🗑 Delete</button>
         </div>
       </div>
       <div id="chat-body" class="msg-panel-body msg-chat-body">
@@ -3062,13 +3251,6 @@ function pgMessages(el){
     };
   }
 
-  window.unarchiveThreadPartner = function(partnerId){
-    STATE.archivedMessages = (STATE.archivedMessages||[]).filter(x=>x!==partnerId);
-    closeModal();
-    renderThreadRows();
-    toast('Conversation moved back to inbox.');
-  };
-
   window.archiveMessage = function(messageId, partnerId){
     if(!STATE.archivedMessages) STATE.archivedMessages=[];
     if(!STATE.archivedMessages.includes('message-'+messageId)) STATE.archivedMessages.push('message-'+messageId);
@@ -3082,9 +3264,16 @@ function pgMessages(el){
       toast('You can only delete messages you sent.','error');
       return;
     }
+    if(message.status==='sending'){
+      toast('Wait until the message finishes sending before deleting it.','info');
+      return;
+    }
     showConfirm('Delete Message','Permanently delete this message?',async()=>{
       try{
-        if(typeof api!=='undefined'&&api.hasToken()&&Number.isSafeInteger(Number(messageId))) {
+        if(Number.isSafeInteger(Number(messageId))){
+          if(typeof api==='undefined'||!api.hasToken()){
+            throw new Error('Sign in to delete this server-saved message.');
+          }
           await api.deleteMessage(messageId);
         }
         if(message.imageUrl?.startsWith('blob:')) URL.revokeObjectURL(message.imageUrl);
@@ -3103,17 +3292,23 @@ function pgMessages(el){
   window.openMessageActions=function(messageId,partnerId,partnerRole){
     const message=STATE.messages.find(item=>String(item.id)===String(messageId));
     if(!message||message.fromRole!==u.role||message.fromId!==u.id) return;
+    if(message.status==='sending'){
+      toast('Wait until the message finishes sending before deleting it.','info');
+      return;
+    }
+    const isUnsent=message.status==='failed'||!Number.isSafeInteger(Number(message.id));
     openModal(`
       <div class="modal-header"><div class="modal-title">Message options</div><button class="modal-close" onclick="closeModal()">✕</button></div>
       <div class="modal-footer">
-        <button class="btn btn-secondary" onclick="closeModal();openMessageEdit('${message.id}','${partnerId}','${partnerRole}')">Edit</button>
+        ${isUnsent?'':`<button class="btn btn-secondary" onclick="closeModal();openMessageEdit('${message.id}','${partnerId}','${partnerRole}')">Edit</button>`}
         <button class="btn btn-danger" onclick="closeModal();deleteMessage('${message.id}','${partnerId}','${partnerRole}')">Delete</button>
       </div>`);
   };
 
   window.openMessageEdit=function(messageId,partnerId,partnerRole){
     const message=STATE.messages.find(item=>String(item.id)===String(messageId));
-    if(!message||message.fromRole!==u.role||message.fromId!==u.id) return;
+    if(!message||message.fromRole!==u.role||message.fromId!==u.id||
+      !Number.isSafeInteger(Number(message.id))||message.status==='failed') return;
     openModal(`
       <div class="modal-header"><div class="modal-title">Edit message</div><button class="modal-close" onclick="closeModal()">✕</button></div>
       <div class="modal-body"><textarea id="message-edit-body" maxlength="5000" style="width:100%;min-height:120px">${escapeAssignmentText(message.body||'')}</textarea></div>
@@ -3175,24 +3370,6 @@ function pgMessages(el){
     if(detail) detail.innerHTML = '<div class="msg-empty"><div class="msg-empty-icon">✉</div><strong>Select a conversation</strong><span>Choose a message from your inbox to read and reply.</span></div>';
     renderThreadRows();
   };
-  window.archiveThreadPartner = function(partnerId){
-    if(!STATE.archivedMessages) STATE.archivedMessages=[];
-    if(!STATE.archivedMessages.includes(partnerId)) STATE.archivedMessages.push(partnerId);
-    closeModal();
-    renderThreadRows();
-    toast('Conversation archived.');
-  };
-  window.deleteThreadPartner = function(partnerId){
-    showConfirm('Delete Conversation','Permanently remove this entire conversation?',()=>{
-      STATE.messages = STATE.messages.filter(m=>!( (m.fromId===partnerId && m.toId===u.id) || (m.fromId===u.id && m.toId===partnerId) ));
-      closeModal();
-      updateUnreadBadge();
-      buildSidebar(u.role);
-      renderThreadRows();
-      toast('Conversation deleted.','info');
-    });
-  };
-
   function render(){
     const archivedCount = (STATE.archivedMessages||[]).length;
     el.classList.toggle('message-conversation-open',Boolean(activePartnerId));
@@ -3664,7 +3841,7 @@ function pgProfile(el){
         <div class="profile-meta-item"><div class="profile-meta-label">Attendance</div><div class="profile-meta-value">${teacherAttendance}%</div></div>
         <div class="profile-meta-item"><div class="profile-meta-label">Below Target</div><div class="profile-meta-value">${lowPerformers}</div></div>
       </div>
-      <div class="profile-actions"><button class="btn btn-secondary btn-sm" onclick="nav('grades')">Grade Entry</button><button class="btn btn-primary btn-sm" onclick="nav('attendance')">Attendance</button><button class="btn btn-secondary btn-sm" onclick="nav('ranking')">🏆 Ranking</button></div>
+      <div class="profile-actions"><button class="btn btn-secondary btn-sm" onclick="nav('grades')">Grade Entry</button><button class="btn btn-primary btn-sm" onclick="nav('attendance')">Attendance</button><button class="btn btn-secondary btn-sm" onclick="nav('ranking')">Ranking</button></div>
     ` : u.role==='parent' ? `
       <div class="profile-feature-head">
         <div class="profile-feature-title">Child Snapshot</div>
@@ -3688,7 +3865,7 @@ function pgProfile(el){
         <div class="profile-meta-item"><div class="profile-meta-label">Classes</div><div class="profile-meta-value">${schoolClasses}</div></div>
         <div class="profile-meta-item"><div class="profile-meta-label">Unread Messages</div><div class="profile-meta-value">${unreadMessages}</div></div>
       </div>
-      <div class="profile-actions"><button class="btn btn-secondary btn-sm" onclick="nav('students')">Students</button><button class="btn btn-primary btn-sm" onclick="nav('reports')">Reports</button><button class="btn btn-secondary btn-sm" onclick="nav('approvals')">✅ Approvals</button></div>
+      <div class="profile-actions"><button class="btn btn-secondary btn-sm" onclick="nav('students')">Students</button><button class="btn btn-primary btn-sm" onclick="nav('reports')">Reports</button><button class="btn btn-secondary btn-sm" onclick="nav('approvals')">Approvals</button></div>
     `;
   el.innerHTML=`
   <div class="page-head"><div><div class="page-title">Profile</div><div class="page-sub">Account details.</div></div></div>
@@ -3737,10 +3914,10 @@ function pgProfile(el){
 
       <div class="flex gap-10" style="margin-top:16px">
         <button class="btn btn-secondary f1" onclick="resetProfilePic()">
-          🔄 Reset Photo
+          Reset Photo
         </button>
         <button class="btn btn-primary f1" onclick="saveProfile()">
-          💾 Save Changes
+          Save Changes
         </button>
       </div>
     </div>
@@ -3826,9 +4003,41 @@ function pgReports(el){
   const role=STATE.currentUser.role;
   const isTeacher=role==='teacher';
   const myStudents=isTeacher?STATE.students.filter(s=>s.section===STATE.currentUser.section&&s.grade===STATE.currentUser.grade):STATE.students;
+  const reportGrades=[...new Set(myStudents.map(student=>student.grade))]
+    .sort((a,b)=>Number(String(a).match(/\d+/)?.[0]||0)-Number(String(b).match(/\d+/)?.[0]||0));
+  let selectedSubjectGrade=isTeacher?STATE.currentUser.grade:reportGrades[0]||Object.keys(STATE.subjectSets)[0];
   let allOv=[];
   myStudents.forEach(s=>{const g=STATE.grades[s.id];if(g){const ov=overallAvg(g,STATE.subjectSets[s.grade]||STATE.subjects);allOv.push({name:s.name,id:s.id,grade:s.grade,ov});}});
   const sorted=[...allOv].sort((a,b)=>b.ov-a.ov);
+  function subjectAveragesMarkup(){
+    const gradeStudents=myStudents.filter(student=>student.grade===selectedSubjectGrade);
+    const assignedSubjects=new Set(gradeStudents.flatMap(student=>
+      Object.keys(STATE.grades[student.id]||{})
+    ));
+    const subjectOrder=Object.keys(STATE.subjectLabels);
+    const gradeSubjects=[
+      ...subjectOrder.filter(subject=>assignedSubjects.has(subject)),
+      ...[...assignedSubjects].filter(subject=>!subjectOrder.includes(subject)),
+    ];
+    const grade1Cohort=selectedSubjectGrade==='Grade 1'&&gradeStudents.length>0;
+    if(!gradeSubjects.length){
+      return '<div class="txs tmm">No subject records are available for this grade level.</div>';
+    }
+    return gradeSubjects.map(subject=>{
+      const values=[];
+      gradeStudents.forEach(student=>{
+        const score=safeAverage(STATE.grades[student.id]?.[subject]);
+        if(score!==null) values.push(score);
+      });
+      const average=averageScores(values);
+      const shownAverage=average===null?'—':grade1Cohort?gradeDisplay({grade:'Grade 1'},average):average;
+      return `<div class="prog-wrap">
+        <div class="prog-top"><span class="ts fw6">${escapeAssignmentText(STATE.subjectLabels[subject]||subject)}</span><span class="badge ${average===null?'bg-gray':gbadge(average)}">${shownAverage}</span></div>
+        <div class="prog-track"><div class="prog-fill" style="width:${average??0}%;background:${average===null?'var(--text3)':gcol(average)}"></div></div>
+        <div class="txs tmm">${average===null?'No grades recorded':grade1Cohort?grade1Descriptor(shownAverage)?.name:glabel(average)}</div>
+      </div>`;
+    }).join('');
+  }
   const grade1Cohort=myStudents.length>0&&myStudents.every(student=>student.grade==='Grade 1');
   const performanceGradeHeading=grade=>grade==='Grade 1'?'Grade':'Final Grade';
   const performanceObservationHeading=grade=>grade==='Grade 1'?'Description':'Remarks';
@@ -3897,19 +4106,19 @@ function pgReports(el){
     </div>
 
     <div class="card">
-      <div class="card-header"><div class="card-title" style="margin:0">Subject Averages</div></div>
-      ${STATE.subjects.map(sub=>{
-        let vals=[];myStudents.forEach(s=>{const g=STATE.grades[s.id];const score=g?safeAverage(g[sub]):null;if(score!==null) vals.push(score);});
-        const sa=averageScores(vals) ?? 0;
-        const shownAverage=grade1Cohort?gradeDisplay({grade:'Grade 1'},sa):sa;
-        return `<div class="prog-wrap">
-          <div class="prog-top"><span class="ts fw6">${STATE.subjectLabels[sub]}</span><span class="badge ${gbadge(sa)}">${shownAverage}</span></div>
-          <div class="prog-track"><div class="prog-fill" style="width:${sa}%;background:${gcol(sa)}"></div></div>
-          <div class="txs tmm">${grade1Cohort?grade1Descriptor(shownAverage)?.name:glabel(sa)}</div>
-        </div>`;
-      }).join('')}
+      <div class="card-header">
+        <div class="card-title" style="margin:0">Subject Averages</div>
+        ${!isTeacher?`<label class="sr-only" for="report-subject-grade">Grade level</label><select id="report-subject-grade" class="btn btn-secondary btn-sm">${reportGrades.map(grade=>`<option value="${escapeAssignmentText(grade)}" ${grade===selectedSubjectGrade?'selected':''}>${escapeAssignmentText(grade)}</option>`).join('')}</select>`:''}
+      </div>
+      <div id="subject-averages-body">${subjectAveragesMarkup()}</div>
     </div>
   </div>`;
+
+  el.querySelector('#report-subject-grade')?.addEventListener('change',event=>{
+    selectedSubjectGrade=event.target.value;
+    const averages=el.querySelector('#subject-averages-body');
+    if(averages) averages.innerHTML=subjectAveragesMarkup();
+  });
 
   window.downloadClassPerformancePDF = function(){
     const sections=performanceSections();

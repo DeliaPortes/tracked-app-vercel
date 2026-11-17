@@ -3,6 +3,7 @@
  * GET   /api/messages                 (all messages involving the current user)
  * POST  /api/messages                 { toRole, toId, subject, body, studentId?, thread? }
  * PATCH /api/messages/{id}/read
+ * DELETE /api/messages?partnerRole=...&partnerId=... (delete one conversation)
  * POST  /api/messages/telegram-link
  * POST  /api/messages/telegram-webhook (Telegram only; secret-header protected)
  */
@@ -173,7 +174,9 @@ function handle_messages($method, $id, $sub) {
     }
 
     if ($method === 'GET' && !$id) {
-        $stmt = $pdo->prepare('SELECT id,from_role,from_id,from_name,to_role,to_id,subject,body,date,time,is_read,student_id,thread_id,
+        $stmt = $pdo->prepare('SELECT id,from_role,from_id,
+                COALESCE((SELECT u.name FROM users u WHERE u.role = messages.from_role AND u.linked_id = messages.from_id ORDER BY u.id LIMIT 1), from_name) AS from_name,
+                to_role,to_id,subject,body,date,time,is_read,student_id,thread_id,
                 attachment_name,attachment_mime,(attachment_data IS NOT NULL) AS has_attachment
             FROM messages WHERE (to_id = ? AND to_role = ?) OR (from_id = ? AND from_role = ?) ORDER BY date DESC, time DESC');
         $stmt->execute([$user['id'], $user['role'], $user['id'], $user['role']]);
@@ -191,6 +194,10 @@ function handle_messages($method, $id, $sub) {
         $attachment = null;
         $upload = $_FILES['attachment'] ?? null;
         if ($upload && $upload['error'] !== UPLOAD_ERR_NO_FILE) {
+            if ($upload['error'] === UPLOAD_ERR_INI_SIZE || $upload['error'] === UPLOAD_ERR_FORM_SIZE) {
+                json_error('Attachments must be 4 MB or smaller.', 413);
+            }
+            if ($upload['error'] === UPLOAD_ERR_PARTIAL) json_error('The attachment upload was interrupted. Please try again.', 400);
             if ($upload['error'] !== UPLOAD_ERR_OK) json_error('The attachment could not be uploaded.', 400);
             if ($upload['size'] > 4 * 1024 * 1024) json_error('Attachments must be 4 MB or smaller.', 413);
             if (!is_uploaded_file($upload['tmp_name'])) json_error('Invalid attachment upload.', 400);
@@ -282,6 +289,23 @@ function handle_messages($method, $id, $sub) {
         $pdo->prepare('UPDATE messages SET body = ? WHERE id = ? AND from_id = ? AND from_role = ?')
             ->execute([$b['body'], $id, $user['id'], $user['role']]);
         json_response(['message' => 'Message updated.']);
+    }
+
+    if ($method === 'DELETE' && !$id) {
+        $partnerRole = $_GET['partnerRole'] ?? '';
+        $partnerId = $_GET['partnerId'] ?? '';
+        if (!is_string($partnerRole) || !in_array($partnerRole, ['teacher', 'parent', 'admin'], true) ||
+            !is_string($partnerId) || trim($partnerId) === '') {
+            json_error('A valid conversation partner is required.');
+        }
+        $stmt = $pdo->prepare('DELETE FROM messages WHERE
+            (from_role = ? AND from_id = ? AND to_role = ? AND to_id = ?) OR
+            (from_role = ? AND from_id = ? AND to_role = ? AND to_id = ?)');
+        $stmt->execute([
+            $user['role'], $user['id'], $partnerRole, $partnerId,
+            $partnerRole, $partnerId, $user['role'], $user['id'],
+        ]);
+        json_response(['message' => 'Conversation deleted.', 'deleted' => $stmt->rowCount()]);
     }
 
     if ($method === 'DELETE' && $id && !$sub) {

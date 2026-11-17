@@ -180,6 +180,7 @@ include camelCase names such as `parentEmail` and `parentId`.
 | `GET /messages` | Authenticated | — | Array of messages involving the current user. Read state is returned as `read`. |
 | `POST /messages` | Authenticated | Required: `toRole`, `toId`, `subject`, `body`; optional: `studentId`, `thread` | `201 {"id":...,"message":"Message sent.","delivery":"in_app"}`. Existing parent Telegram delivery may return `telegram_sent`, `telegram_failed`, or `telegram_unlinked`. |
 | `PATCH /messages/{id}/read` | Authenticated participant | — | `{"message":"Marked as read."}` |
+| `DELETE /messages?partnerRole=...&partnerId=...` | Authenticated participant | Conversation partner's role and linked ID | `{"message":"Conversation deleted.","deleted":2}`. Deletes only messages between the authenticated user and the selected partner. |
 | `POST /messages/telegram-link` | Legacy-only; do not implement in Laravel | — | Existing PHP response: `{"linked":true}` or `{"linked":false,"linkUrl":"...","expiresInMinutes":10}`. |
 | `POST /messages/telegram-webhook` | Legacy-only; do not implement in Laravel | Telegram update payload | Existing PHP response: `{"ok":true}`. |
 | `GET /announcements` | Authenticated; receives `all` and role-specific audience | — | Array of announcements. |

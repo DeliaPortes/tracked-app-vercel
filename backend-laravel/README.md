@@ -163,8 +163,10 @@ the mobile app's connection to Laravel.
   without reloading the inbox.
 - `GET /api/messages/recipients` returns only users the signed-in user can
   contact. Senders can edit their own message text, and either participant can
-  delete a message. The API accepts image and document uploads through the
-  `attachment` field and exposes downloads only to conversation participants.
+  delete a message or the conversation with one selected partner. Conversation
+  deletion is scoped to the authenticated user and that partner. The API accepts
+  image and document uploads through the `attachment` field and exposes
+  downloads only to conversation participants.
 - Admin class-performance reports show a separate grade-level table with the
   subjects for that grade. The downloadable performance report is a single PDF
   with a separate table/page for each grade; CSV export is not offered there.

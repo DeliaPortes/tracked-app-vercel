@@ -5,48 +5,75 @@
  * then calls patchScriptWithAPI() to wire up all save/delete.
  */
 
+function setLoginLoading(loading) {
+  const button = document.querySelector("#login-form-section .login-cta");
+  if (!button) return;
+  if (loading) {
+    button.dataset.idleLabel = button.textContent.trim();
+    button.disabled = true;
+    button.setAttribute("aria-busy", "true");
+    button.innerHTML = `Signing in<span class="login-loading-dots" aria-hidden="true"><span></span><span></span><span></span></span>`;
+    return;
+  }
+  button.textContent = button.dataset.idleLabel || "Sign In to TrackEd";
+  delete button.dataset.idleLabel;
+  button.disabled = false;
+  button.removeAttribute("aria-busy");
+}
+
+let loginInProgress = false;
+
 // ── API-backed login ─────────────────────────────────────────────────────────
 window.doLogin = async function() {
+  if (loginInProgress) return;
   const email    = document.getElementById("l-email").value.trim().toLowerCase();
   const password = document.getElementById("l-pass").value;
   const remember = document.getElementById("remember-me")?.checked === true;
   if (!email || !password.trim()) { toast("Email and password are required.", "error"); return; }
 
-  let user;
-
+  loginInProgress = true;
+  setLoginLoading(true);
   try {
-    // ── Try the backend API first ──────────────────────────────────────────
-    const data = await api.login(email, password, remember);
-    user = data.user;
+    let user;
+    try {
+      const data = await api.login(email, password, remember);
+      user = data.user;
 
-    user.grade = user.grade || null;
-    user.section = user.section || null;
-    user.childId = user.child_id || user.childId || null;
-    user.teacherId = user.teacher_id || user.teacherId || null;
+      user.grade = user.grade || null;
+      user.section = user.section || null;
+      user.childId = user.child_id || user.childId || null;
+      user.teacherId = user.teacher_id || user.teacherId || null;
 
-    STATE.currentUser = user;
-    await syncStateFromAPI();
-    await api.activate();
-    console.log("[TrackEd] Logged in via Laravel API.");
+      STATE.currentUser = user;
+      await syncStateFromAPI();
+      await api.activate();
+      console.log("[TrackEd] Logged in via Laravel API.");
+    } catch (error) {
+      toast(error.message || "TrackEd is currently unavailable.", "error");
+      return;
+    }
+
+    document.getElementById("login-page").style.display = "none";
+    document.getElementById("app").style.display = "flex";
+
+    setTopbarAvatar(user);
+    document.getElementById("tb-name").textContent = user.name;
+    document.getElementById("tb-role").textContent =
+      user.role.charAt(0).toUpperCase() + user.role.slice(1);
+
+    buildSidebar(user.role);
+    updateUnreadBadge();
+
+    patchScriptWithAPI();
+
+    nav("dashboard");
   } catch (error) {
-    toast(error.message || "TrackEd is currently unavailable.", "error");
-    return;
+    console.error("[TrackEd] Sign-in failed:", error);
+    toast(error.message || "Sign-in failed.", "error");
+  } finally {
+    loginInProgress = false;
+    setLoginLoading(false);
   }
-
-  document.getElementById("login-page").style.display = "none";
-  document.getElementById("app").style.display = "flex";
-
-  setTopbarAvatar(user);
-  document.getElementById("tb-name").textContent = user.name;
-  document.getElementById("tb-role").textContent =
-    user.role.charAt(0).toUpperCase() + user.role.slice(1);
-
-  buildSidebar(user.role);
-  updateUnreadBadge();
-
-  patchScriptWithAPI();
-
-  nav("dashboard");
 };
 
 function lockAppOffline() {
@@ -105,7 +132,17 @@ window.doRegisterTeacher = async function() {
 };
 
 // ── API-backed logout ────────────────────────────────────────────────────────
+let logoutInProgress = false;
 window.doLogout = async function() {
+  if (logoutInProgress) return;
+  logoutInProgress = true;
+  const buttons = [...document.querySelectorAll("[data-signout-button]")]
+    .map(button => ({ button, html: button.innerHTML }));
+  buttons.forEach(({ button }) => {
+    button.disabled = true;
+    button.setAttribute("aria-busy", "true");
+    button.innerHTML = `<span class="action-spinner" aria-hidden="true"></span>Signing out…`;
+  });
   if (window._trackedAdminRefreshTimer) {
     clearInterval(window._trackedAdminRefreshTimer);
     window._trackedAdminRefreshTimer = null;
@@ -125,6 +162,13 @@ window.doLogout = async function() {
   if (logoutError) {
     toast("Signed out on this device, but the server could not revoke the session.", "error");
   }
+  buttons.forEach(({ button, html }) => {
+    if (!button.isConnected) return;
+    button.innerHTML = html;
+    button.disabled = false;
+    button.removeAttribute("aria-busy");
+  });
+  logoutInProgress = false;
 };
 
 // ── Email-verified password reset ──────────────────────────────────────────────
@@ -264,6 +308,106 @@ async function restoreSavedSession() {
   }
 }
 restoreSavedSession();
+
+async function refreshActivePageData() {
+  if (!STATE.currentUser || !api.hasToken()) {
+    throw new Error("A server-backed session is required to refresh this page.");
+  }
+  const unsentMessages = STATE.messages.filter(message => message.status === "failed");
+  const synchronized = await syncStateFromAPI();
+  const messageIds = new Set(STATE.messages.map(message => String(message.id)));
+  STATE.messages.push(...unsentMessages.filter(message => !messageIds.has(String(message.id))));
+  if (!synchronized) {
+    throw new Error("Some app data could not be refreshed. Please try again.");
+  }
+}
+
+function installPullToRefresh() {
+  const content = document.getElementById("content");
+  if (!content) return;
+  const indicator = document.createElement("div");
+  indicator.className = "pull-refresh-indicator";
+  indicator.setAttribute("role", "status");
+  indicator.setAttribute("aria-live", "polite");
+  indicator.hidden = true;
+  indicator.textContent = "Pull to refresh";
+  document.body.appendChild(indicator);
+
+  let gesture = null;
+  let refreshing = false;
+  const showIndicator = text => {
+    indicator.textContent = text;
+    indicator.classList.toggle("refreshing", text === "Refreshing…");
+    indicator.hidden = false;
+    indicator.classList.add("visible");
+  };
+  const hideIndicator = () => {
+    indicator.classList.remove("visible");
+    indicator.hidden = true;
+  };
+
+  content.addEventListener("touchstart", event => {
+    const touch = event.touches[0];
+    if (!touch || content.scrollTop > 0 || !STATE.currentUser || refreshing ||
+        event.target.closest("input, textarea, select, button, .modal-bg, .modal-bg *, .confirm-overlay")) {
+      gesture = null;
+      return;
+    }
+    let element = event.target;
+    while (element && element !== content) {
+      if (element.scrollHeight > element.clientHeight + 1 && element.scrollTop > 0) {
+        gesture = null;
+        return;
+      }
+      element = element.parentElement;
+    }
+    gesture = { startY: touch.clientY, startX: touch.clientX };
+  }, { passive: true });
+
+  content.addEventListener("touchmove", event => {
+    if (!gesture || refreshing) return;
+    const touch = event.touches[0];
+    if (!touch) return;
+    const distance = touch.clientY - gesture.startY;
+    if (distance < 20 || Math.abs(touch.clientX - gesture.startX) > distance) {
+      hideIndicator();
+      return;
+    }
+    showIndicator(distance >= 85 ? "Release to refresh" : "Pull to refresh");
+  }, { passive: true });
+
+  content.addEventListener("touchend", async event => {
+    if (!gesture) return;
+    const touch = event.changedTouches[0];
+    const distance = touch ? touch.clientY - gesture.startY : 0;
+    gesture = null;
+    if (distance < 85 || refreshing) {
+      hideIndicator();
+      return;
+    }
+    const page = STATE.activeNav;
+    refreshing = true;
+    showIndicator("Refreshing…");
+    try {
+      await refreshActivePageData(page);
+      nav(page);
+      toast("Content refreshed.");
+    } catch (error) {
+      console.error("[TrackEd] Pull-to-refresh failed:", error);
+      toast(error.message || "Content could not be refreshed.", "error");
+    } finally {
+      refreshing = false;
+      hideIndicator();
+    }
+  }, { passive: true });
+
+  content.addEventListener("touchcancel", () => {
+    gesture = null;
+    hideIndicator();
+  }, { passive: true });
+}
+
+installPullToRefresh();
 
 window._trackedApiApprovalEnabled = true;
 

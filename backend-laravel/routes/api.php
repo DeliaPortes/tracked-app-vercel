@@ -117,6 +117,7 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::get('/messages/recipients', [MessageController::class, 'recipients']);
     Route::get('/messages', [MessageController::class, 'index']);
     Route::post('/messages', [MessageController::class, 'store']);
+    Route::delete('/messages', [MessageController::class, 'destroyConversation']);
     Route::get('/messages/{message}/attachment', [MessageController::class, 'showAttachment'])
         ->whereNumber('message');
     Route::patch('/messages/{message}/read', [MessageController::class, 'markRead']);

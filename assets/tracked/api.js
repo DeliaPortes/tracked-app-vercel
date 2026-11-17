@@ -101,7 +101,9 @@ function beginActionLoading(path, method) {
   if (!button || !button.isConnected || button.disabled) return () => {};
   const originalHtml = button.innerHTML;
   const wasDisabled = button.disabled;
-  const label = method === "DELETE" ? "Deleting…" : path.includes("/messages") && method === "POST" ? "Sending…" : "Saving…";
+  const label = path === "/auth/logout" ? "Signing out…" :
+    method === "DELETE" ? "Deleting…" :
+    path.includes("/messages") && method === "POST" ? "Sending…" : "Saving…";
   button.disabled = true;
   button.setAttribute("aria-busy", "true");
   button.innerHTML = `<span class="action-spinner" aria-hidden="true"></span>${label}`;
@@ -335,6 +337,10 @@ const api = {
   },
   markRead(id)        { return apiFetch(`/messages/${id}/read`, { method:"PATCH" }); },
   deleteMessage(id)   { return apiFetch(`/messages/${id}`, { method:"DELETE" }); },
+  deleteConversation(partnerRole, partnerId) {
+    const query = new URLSearchParams({ partnerRole, partnerId: String(partnerId) });
+    return apiFetch(`/messages?${query}`, { method:"DELETE" });
+  },
   getMessageRecipients() { return apiFetch("/messages/recipients"); },
   updateMessage(id, body) { return apiFetch(`/messages/${id}`, { method:"PATCH", body:{ body } }); },
   async downloadMessageAttachment(id, fallbackName) {
@@ -445,8 +451,10 @@ async function syncStateFromAPI() {
       console.warn("[TrackEd] Some API resources are unavailable:", unavailableResources);
     }
     console.log("[TrackEd] STATE synced from Laravel API.");
+    return unavailableResources.length === 0;
   } catch (err) {
     console.error("[TrackEd] API data could not be loaded:", err);
+    return false;
   }
 }
 

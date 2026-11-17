@@ -14,7 +14,6 @@
   <div class="offline-gate-box">
     <div class="offline-gate-title">TrackEd is unavailable offline</div>
     <p>Connect to the internet to use TrackEd.</p>
-    <button type="button" class="btn btn-primary" onclick="checkOnlineAccess()">Try Again</button>
   </div>
 </div>
 
@@ -147,7 +146,7 @@
         <div class="tb-urole" id="tb-role">role</div>
       </div>
     </div>
-    <button class="tb-logout" onclick="doLogout()">Sign Out</button>
+    <button class="tb-logout" data-signout-button onclick="doLogout()">Sign Out</button>
   </div>
   <div class="app-body">
     <nav class="sidebar" id="sidebar"></nav>
