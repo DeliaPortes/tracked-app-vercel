@@ -458,6 +458,7 @@ class ApiCommunicationAndDashboardTest extends TestCase
             ['title' => 'All', 'body' => 'Everyone', 'type' => 'normal', 'is_read' => false, 'role' => 'all'],
             ['title' => 'Parents', 'body' => 'Parents', 'type' => 'normal', 'is_read' => false, 'role' => 'parent'],
             ['title' => 'Teachers', 'body' => 'Teachers', 'type' => 'normal', 'is_read' => false, 'role' => 'teacher'],
+            ['title' => 'New message from a teacher', 'body' => 'Message from Teacher One', 'type' => 'message', 'is_read' => false, 'role' => 'parent'],
         ]);
         $parent = $this->makeUser('parent', 'P001', 'parent@example.test');
 
@@ -465,7 +466,8 @@ class ApiCommunicationAndDashboardTest extends TestCase
             ->assertOk()
             ->assertJsonCount(2)
             ->assertJsonPath('0.read', false)
-            ->assertJsonMissingPath('0.is_read');
+            ->assertJsonMissingPath('0.is_read')
+            ->assertJsonMissing(['title' => 'New message from a teacher']);
         Auth::forgetGuards();
 
         $this->postJson('/api/notifications/mark-read', [], $this->auth($parent))
@@ -474,6 +476,7 @@ class ApiCommunicationAndDashboardTest extends TestCase
         $this->assertDatabaseHas('notifications', ['title' => 'All', 'is_read' => true]);
         $this->assertDatabaseHas('notifications', ['title' => 'Parents', 'is_read' => true]);
         $this->assertDatabaseHas('notifications', ['title' => 'Teachers', 'is_read' => false]);
+        $this->assertDatabaseHas('notifications', ['title' => 'New message from a teacher', 'is_read' => false]);
     }
 
     public function test_user_notifications_are_private_and_read_state_is_per_user(): void

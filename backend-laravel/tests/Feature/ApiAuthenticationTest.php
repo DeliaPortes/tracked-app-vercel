@@ -251,6 +251,80 @@ class ApiAuthenticationTest extends TestCase
         ));
     }
 
+    public function test_profile_updates_sync_to_linked_teacher_parent_and_student_records(): void
+    {
+        DB::table('teachers')->insert([
+            'id' => 'T001',
+            'name' => 'Teacher One',
+            'email' => 'teacher@example.test',
+            'phone' => '09170000000',
+        ]);
+        $teacher = $this->makeUser([
+            'role' => 'teacher',
+            'linked_id' => 'T001',
+            'name' => 'Teacher One',
+            'email' => 'teacher@example.test',
+            'phone' => '09170000000',
+        ]);
+
+        $this->patchJson('/api/me', [
+            'name' => 'Updated Teacher',
+            'email' => 'updated-teacher@example.test',
+            'phone' => '09171111111',
+        ], ['Authorization' => 'Bearer '.$teacher->createToken('test')->plainTextToken])
+            ->assertOk()
+            ->assertJsonPath('name', 'Updated Teacher');
+        $this->assertDatabaseHas('teachers', [
+            'id' => 'T001',
+            'name' => 'Updated Teacher',
+            'email' => 'updated-teacher@example.test',
+            'phone' => '09171111111',
+        ]);
+        Auth::forgetGuards();
+
+        DB::table('parents')->insert([
+            'id' => 'P001',
+            'name' => 'Parent One',
+            'email' => 'parent@example.test',
+            'phone' => '09172222222',
+        ]);
+        DB::table('students')->insert([
+            'id' => 'S001',
+            'name' => 'Student One',
+            'parent_id' => 'P001',
+            'parent_name' => 'Parent One',
+            'parent_email' => 'parent@example.test',
+        ]);
+        $parent = $this->makeUser([
+            'role' => 'parent',
+            'linked_id' => 'P001',
+            'name' => 'Parent One',
+            'email' => 'parent@example.test',
+            'phone' => '09172222222',
+        ]);
+
+        $this->patchJson('/api/me', [
+            'name' => 'Updated Parent',
+            'email' => 'updated-parent@example.test',
+            'phone' => null,
+        ], ['Authorization' => 'Bearer '.$parent->createToken('test')->plainTextToken])
+            ->assertOk()
+            ->assertJsonPath('name', 'Updated Parent')
+            ->assertJsonPath('phone', null);
+
+        $this->assertDatabaseHas('parents', [
+            'id' => 'P001',
+            'name' => 'Updated Parent',
+            'email' => 'updated-parent@example.test',
+            'phone' => null,
+        ]);
+        $this->assertDatabaseHas('students', [
+            'id' => 'S001',
+            'parent_name' => 'Updated Parent',
+            'parent_email' => 'updated-parent@example.test',
+        ]);
+    }
+
     public function test_parent_without_a_linked_student_cannot_sign_in(): void
     {
         $user = $this->makeUser([
