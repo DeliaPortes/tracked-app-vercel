@@ -270,4 +270,33 @@ class MessageController extends Controller
 
         return response()->json(['message' => 'Message deleted.']);
     }
+
+    public function destroyConversation(Request $request): JsonResponse
+    {
+        $data = $request->validate([
+            'partnerRole' => ['required', Rule::in(['admin', 'teacher', 'parent'])],
+            'partnerId' => ['required', 'string', 'max:20'],
+        ]);
+        $user = $request->user();
+        $deleted = DB::table('messages')
+            ->where(function ($query) use ($user, $data): void {
+                $query->where(function ($sent) use ($user, $data): void {
+                    $sent->where('from_role', $user->role)
+                        ->where('from_id', $user->linked_id)
+                        ->where('to_role', $data['partnerRole'])
+                        ->where('to_id', $data['partnerId']);
+                })->orWhere(function ($received) use ($user, $data): void {
+                    $received->where('from_role', $data['partnerRole'])
+                        ->where('from_id', $data['partnerId'])
+                        ->where('to_role', $user->role)
+                        ->where('to_id', $user->linked_id);
+                });
+            })
+            ->delete();
+
+        return response()->json([
+            'message' => 'Conversation deleted.',
+            'deleted' => $deleted,
+        ]);
+    }
 }
