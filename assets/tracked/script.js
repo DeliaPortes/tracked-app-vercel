@@ -2447,6 +2447,8 @@ function pgGrades(el){
   window.saveGrades=async()=>{
     if(!isTeacher){ toast('Only teachers can save grades.','error'); return; }
     const studentsToSave=getStudents();
+    const showFinal=activeQ===STATE.quarters.length-1;
+    const grade1View=studentsToSave[0]?.grade==='Grade 1';
     const isFinalGradeOne=showFinal&&grade1View;
     if(showFinal&&!isFinalGradeOne){ toast('Final grades are available for Grade 1 only.','info'); return; }
     const button=document.querySelector('#content .page-actions .btn-primary');
