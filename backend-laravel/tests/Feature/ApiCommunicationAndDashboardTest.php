@@ -127,43 +127,66 @@ class ApiCommunicationAndDashboardTest extends TestCase
             ->assertForbidden();
     }
 
-    public function test_users_can_send_download_and_edit_their_own_message_attachments(): void
+    public function test_new_message_attachments_are_rejected_and_historical_attachments_remain_available(): void
     {
         $this->seedSchool();
         $this->seedStudent('S001', 'T001', 'P001', 'Grade 1', 'Sampaguita');
         $teacher = $this->makeUser('teacher', 'T001', 'teacher@example.test');
         $parent = $this->makeUser('parent', 'P001', 'parent@example.test');
 
-        $sent = $this->post('/api/messages', [
+        $payload = [
             'toRole' => 'parent',
             'toId' => 'P001',
             'subject' => 'Project file',
+            'body' => 'Text messages remain available.',
+        ];
+        $this->post('/api/messages', $payload + [
             'attachment' => UploadedFile::fake()->create('project.pdf', 20, 'application/pdf'),
-        ], $this->auth($teacher))
-            ->assertCreated()
-            ->assertJsonPath('attachment_name', 'project.pdf')
-            ->assertJsonPath('has_attachment', true);
-        $messageId = $sent->json('id');
+        ], $this->auth($teacher))->assertUnprocessable();
+        $this->assertDatabaseCount('messages', 0);
         Auth::forgetGuards();
 
+        $this->post('/api/messages', $payload + [
+            'image' => UploadedFile::fake()->image('class-photo.png'),
+        ], $this->auth($teacher))->assertUnprocessable();
+        $this->assertDatabaseCount('messages', 0);
+        Auth::forgetGuards();
+
+        $this->postJson('/api/messages', $payload, $this->auth($teacher))
+            ->assertCreated()
+            ->assertJsonPath('has_attachment', false)
+            ->assertJsonPath('message', 'Message sent.');
+        Auth::forgetGuards();
+
+        $historicalAttachment = 'existing attachment bytes';
+        $historicalId = DB::table('messages')->insertGetId([
+            'from_role' => 'teacher',
+            'from_id' => 'T001',
+            'from_name' => $teacher->name,
+            'to_role' => 'parent',
+            'to_id' => 'P001',
+            'subject' => 'Historical file',
+            'body' => '',
+            'date' => '2026-10-28',
+            'time' => '09:00 AM',
+            'is_read' => false,
+            'student_id' => 'S001',
+            'attachment_data' => $historicalAttachment,
+            'attachment_name' => 'project.pdf',
+            'attachment_mime' => 'application/pdf',
+        ]);
         $this->getJson('/api/messages', $this->auth($parent))
             ->assertOk()
-            ->assertJsonPath('0.has_attachment', true)
-            ->assertJsonPath('0.attachment_name', 'project.pdf')
-            ->assertJsonMissingPath('0.attachment_data');
+            ->assertJsonFragment(['id' => $historicalId, 'has_attachment' => true]);
         Auth::forgetGuards();
-
-        $this->get('/api/messages/'.$messageId.'/attachment', $this->auth($parent))->assertOk();
+        $this->get('/api/messages/'.$historicalId.'/attachment', $this->auth($parent))
+            ->assertOk()
+            ->assertStreamedContent($historicalAttachment);
         Auth::forgetGuards();
-        $this->patchJson('/api/messages/'.$messageId, ['body' => 'Edited project details'], $this->auth($parent))
-            ->assertForbidden();
-        Auth::forgetGuards();
-        $this->patchJson('/api/messages/'.$messageId, ['body' => 'Edited project details'], $this->auth($teacher))
-            ->assertOk();
 
         $this->assertDatabaseHas('messages', [
-            'id' => $messageId,
-            'body' => 'Edited project details',
+            'id' => $historicalId,
+            'body' => '',
             'attachment_name' => 'project.pdf',
             'attachment_mime' => 'application/pdf',
         ]);

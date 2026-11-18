@@ -106,9 +106,9 @@ class MessageController extends Controller
             'toRole' => ['required', Rule::in(['teacher', 'parent', 'admin'])],
             'toId' => ['required', 'string', 'max:20'],
             'subject' => ['required', 'string', 'max:255'],
-            'body' => ['nullable', 'string', 'required_without_all:image,attachment'],
-            'image' => ['sometimes', 'nullable', 'file', 'mimes:jpeg,jpg,png,gif,webp,pdf,doc,docx,xls,xlsx,ppt,pptx,txt', 'max:4096'],
-            'attachment' => ['sometimes', 'nullable', 'file', 'mimes:jpeg,jpg,png,gif,webp,pdf,doc,docx,xls,xlsx,ppt,pptx,txt', 'max:4096'],
+            'body' => ['required', 'string'],
+            'image' => ['prohibited'],
+            'attachment' => ['prohibited'],
             'studentId' => ['sometimes', 'nullable', 'string', 'exists:students,id'],
             'thread' => ['sometimes', 'nullable', 'integer', 'min:1'],
         ]);
@@ -149,12 +149,7 @@ class MessageController extends Controller
             }
         }
 
-        $attachment = $request->file('attachment') ?? $request->file('image');
-        $attachmentData = $attachment ? file_get_contents($attachment->getPathname()) : null;
-        abort_if($attachment && $attachmentData === false, 500, 'The attachment could not be read.');
-        $attachmentName = $attachment?->getClientOriginalName();
-        $attachmentMime = $attachment?->getMimeType();
-        $id = DB::transaction(function () use ($data, $attachmentData, $attachmentName, $attachmentMime, $recipient, $user, $notifications): int {
+        $id = DB::transaction(function () use ($data, $recipient, $user, $notifications): int {
             $messageId = DB::table('messages')->insertGetId([
                 'from_role' => $user->role,
                 'from_id' => $user->linked_id,
@@ -162,15 +157,15 @@ class MessageController extends Controller
                 'to_role' => $data['toRole'],
                 'to_id' => $data['toId'],
                 'subject' => $data['subject'],
-                'body' => $data['body'] ?? '',
+                'body' => $data['body'],
                 'date' => now()->toDateString(),
                 'time' => now()->format('h:i A'),
                 'is_read' => false,
                 'student_id' => $data['studentId'] ?? null,
                 'thread_id' => $data['thread'] ?? null,
-                'attachment_data' => $attachmentData,
-                'attachment_name' => $attachmentName,
-                'attachment_mime' => $attachmentMime,
+                'attachment_data' => null,
+                'attachment_name' => null,
+                'attachment_mime' => null,
             ]);
             $notifications->notifyUsers(
                 [$recipient->id],
@@ -183,12 +178,10 @@ class MessageController extends Controller
 
         return response()->json([
             'id' => $id,
-            'has_attachment' => $attachmentData !== null,
-            'attachment_name' => $attachmentName,
-            'attachment_mime' => $attachmentMime,
-            'image_url' => str_starts_with((string) $attachmentMime, 'image/')
-                ? URL::temporarySignedRoute('messages.image', now()->addDays(7), ['message' => $id])
-                : null,
+            'has_attachment' => false,
+            'attachment_name' => null,
+            'attachment_mime' => null,
+            'image_url' => null,
             'message' => 'Message sent.',
             'delivery' => 'in_app',
         ], 201);
