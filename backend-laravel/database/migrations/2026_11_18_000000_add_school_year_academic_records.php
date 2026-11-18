@@ -66,14 +66,14 @@ return new class extends Migration
             }
         });
 
-        if (Schema::hasIndex('grades', 'grades_student_subject_unique', 'unique')) {
-            Schema::table('grades', function (Blueprint $table): void {
-                $table->dropUnique('grades_student_subject_unique');
-            });
-        }
         if (! Schema::hasIndex('grades', 'grades_student_subject_year_unique', 'unique')) {
             Schema::table('grades', function (Blueprint $table): void {
                 $table->unique(['student_id', 'subject', 'school_year'], 'grades_student_subject_year_unique');
+            });
+        }
+        if (Schema::hasIndex('grades', 'grades_student_subject_unique', 'unique')) {
+            Schema::table('grades', function (Blueprint $table): void {
+                $table->dropUnique('grades_student_subject_unique');
             });
         }
     }
