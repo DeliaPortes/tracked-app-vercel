@@ -26,18 +26,19 @@ class ApiCommunicationAndDashboardTest extends TestCase
 
         $this->getJson('/api/messages/recipients', $this->auth($teacher))
             ->assertOk()
-            ->assertJsonCount(2)
+            ->assertJsonCount(4)
             ->assertJsonFragment(['role' => 'parent', 'id' => 'P001'])
             ->assertJsonFragment(['role' => 'admin', 'id' => 'A001'])
-            ->assertJsonMissingExact(['role' => 'parent', 'id' => 'P002']);
+            ->assertJsonFragment(['role' => 'parent', 'id' => 'P002'])
+            ->assertJsonFragment(['role' => 'teacher', 'id' => 'T002'])
+            ->assertJsonMissingExact(['role' => 'teacher', 'id' => 'T001']);
         Auth::forgetGuards();
 
         $parent = User::where('email', 'parent@example.test')->firstOrFail();
         $this->getJson('/api/messages/recipients', $this->auth($parent))
             ->assertOk()
-            ->assertJsonCount(2)
+            ->assertJsonCount(1)
             ->assertJsonFragment(['role' => 'teacher', 'id' => 'T001'])
-            ->assertJsonFragment(['role' => 'admin', 'id' => 'A001'])
             ->assertJsonMissingExact(['role' => 'teacher', 'id' => 'T002']);
         Auth::forgetGuards();
 
