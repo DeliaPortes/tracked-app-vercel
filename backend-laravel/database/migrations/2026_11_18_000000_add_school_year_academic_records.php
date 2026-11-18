@@ -10,24 +10,35 @@ return new class extends Migration
     public function up(): void
     {
         Schema::table('classes', function (Blueprint $table): void {
-            $table->text('school_year_history')->nullable();
-        });
-        Schema::table('grades', function (Blueprint $table): void {
-            $table->string('school_year', 20)->nullable();
-            $table->text('observation')->nullable();
-        });
-        Schema::table('attendance_records', function (Blueprint $table): void {
-            $table->string('school_year', 20)->nullable();
-        });
-
-        DB::table('classes')->orderBy('id')->chunk(500, function ($classes): void {
-            foreach ($classes as $class) {
-                $years = $class->year ? [$class->year] : [];
-                DB::table('classes')->where('id', $class->id)->update([
-                    'school_year_history' => json_encode($years, JSON_THROW_ON_ERROR),
-                ]);
+            if (! Schema::hasColumn('classes', 'school_year_history')) {
+                $table->text('school_year_history')->nullable();
             }
         });
+        Schema::table('grades', function (Blueprint $table): void {
+            if (! Schema::hasColumn('grades', 'school_year')) {
+                $table->string('school_year', 20)->nullable();
+            }
+            if (! Schema::hasColumn('grades', 'observation')) {
+                $table->text('observation')->nullable();
+            }
+        });
+        Schema::table('attendance_records', function (Blueprint $table): void {
+            if (! Schema::hasColumn('attendance_records', 'school_year')) {
+                $table->string('school_year', 20)->nullable();
+            }
+        });
+
+        DB::table('classes')
+            ->whereNull('school_year_history')
+            ->orderBy('id')
+            ->chunk(500, function ($classes): void {
+                foreach ($classes as $class) {
+                    $years = $class->year ? [$class->year] : [];
+                    DB::table('classes')->where('id', $class->id)->update([
+                        'school_year_history' => json_encode($years, JSON_THROW_ON_ERROR),
+                    ]);
+                }
+            });
 
         DB::table('students')->orderBy('id')->chunk(500, function ($students): void {
             foreach ($students as $student) {
@@ -55,10 +66,16 @@ return new class extends Migration
             }
         });
 
-        Schema::table('grades', function (Blueprint $table): void {
-            $table->dropUnique('grades_student_subject_unique');
-            $table->unique(['student_id', 'subject', 'school_year'], 'grades_student_subject_year_unique');
-        });
+        if (Schema::hasIndex('grades', 'grades_student_subject_unique', 'unique')) {
+            Schema::table('grades', function (Blueprint $table): void {
+                $table->dropUnique('grades_student_subject_unique');
+            });
+        }
+        if (! Schema::hasIndex('grades', 'grades_student_subject_year_unique', 'unique')) {
+            Schema::table('grades', function (Blueprint $table): void {
+                $table->unique(['student_id', 'subject', 'school_year'], 'grades_student_subject_year_unique');
+            });
+        }
     }
 
     public function down(): void

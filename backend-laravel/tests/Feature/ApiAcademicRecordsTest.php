@@ -10,11 +10,29 @@ use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Queue;
+use Illuminate\Support\Facades\Schema;
 use Tests\TestCase;
 
 class ApiAcademicRecordsTest extends TestCase
 {
     use RefreshDatabase;
+
+    public function test_deployment_migrations_tolerate_existing_attachment_and_school_year_columns(): void
+    {
+        foreach ([
+            '2026_11_16_000000_add_message_attachment_metadata.php',
+            '2026_11_17_000000_add_message_attachment_data.php',
+            '2026_11_18_000000_add_school_year_academic_records.php',
+        ] as $migrationFile) {
+            $migration = require database_path('migrations/'.$migrationFile);
+            $migration->up();
+        }
+
+        $this->assertTrue(Schema::hasColumn('messages', 'attachment_name'));
+        $this->assertTrue(Schema::hasColumn('messages', 'attachment_data'));
+        $this->assertTrue(Schema::hasColumn('classes', 'school_year_history'));
+        $this->assertTrue(Schema::hasColumn('grades', 'school_year'));
+    }
 
     public function test_teacher_and_parent_only_receive_linked_students_and_grades(): void
     {
