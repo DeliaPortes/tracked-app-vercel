@@ -101,7 +101,7 @@ function beginActionLoading(path, method) {
   if (!button || !button.isConnected || button.disabled) return () => {};
   const originalHtml = button.innerHTML;
   const wasDisabled = button.disabled;
-  const label = path === "/auth/logout" ? "Signing out…" :
+  const label = path === "/auth/logout" ? "Signing out" :
     method === "DELETE" ? "Deleting…" :
     path.includes("/messages") && method === "POST" ? "Sending…" : "Saving…";
   button.disabled = true;
@@ -303,6 +303,7 @@ const api = {
   getClasses()       { return apiFetch("/classes"); },
   addClass(data)     { return apiFetch("/classes",       { method: "POST", body: data }); },
   updateClass(id,d)  { return apiFetch(`/classes/${id}`, { method: "PUT",  body: d    }); },
+  updateMySchoolYear(year) { return apiFetch("/classes/school-year", { method: "PATCH", body: { year } }); },
   deleteClass(id)    { return apiFetch(`/classes/${id}`, { method: "DELETE"           }); },
 
   // ── Grades ────────────────────────────────────────────────────────────────
@@ -326,15 +327,7 @@ const api = {
   // ── Messages ──────────────────────────────────────────────────────────────
   getMessages()       { return apiFetch("/messages"); },
   getMessagesAfter(id) { return apiFetch(`/messages?after=${encodeURIComponent(id)}`); },
-  sendMessage(data) {
-    if (!data.image) return apiFetch("/messages", { method:"POST", body:data });
-    const body = new FormData();
-    Object.entries(data).forEach(([key, value]) => {
-      if (key !== "image" && value !== null && value !== undefined) body.append(key, value);
-    });
-    body.append("attachment", data.image);
-    return apiFetch("/messages", { method:"POST", body });
-  },
+  sendMessage(data)    { return apiFetch("/messages", { method:"POST", body:data }); },
   markRead(id)        { return apiFetch(`/messages/${id}/read`, { method:"PATCH" }); },
   deleteMessage(id)   { return apiFetch(`/messages/${id}`, { method:"DELETE" }); },
   deleteConversation(partnerRole, partnerId) {
@@ -343,18 +336,6 @@ const api = {
   },
   getMessageRecipients() { return apiFetch("/messages/recipients"); },
   updateMessage(id, body) { return apiFetch(`/messages/${id}`, { method:"PATCH", body:{ body } }); },
-  async downloadMessageAttachment(id, fallbackName) {
-    const response = await fetch(`${API_BASE}/messages/${id}/attachment`, {
-      headers: _token ? { Authorization: `Bearer ${_token}` } : {},
-    });
-    if (!response.ok) {
-      const data = await response.json().catch(() => ({}));
-      throw new Error(data.error || `Attachment download failed (HTTP ${response.status}).`);
-    }
-    const disposition = response.headers.get("content-disposition") || "";
-    const filename = disposition.match(/filename="([^"]+)"/i)?.[1] || fallbackName || "attachment";
-    return { blob: await response.blob(), filename };
-  },
 
   // ── Announcements ─────────────────────────────────────────────────────────
   getAnnouncements()      { return apiFetch("/announcements"); },
@@ -466,6 +447,7 @@ function _mapStudents(rows) {
     gender: s.gender, parent: s.parent_name || s.parent || "",
     parentEmail: s.parent_email || s.parentEmail || "",
     parentId: s.parent_id || s.parentId || "",
+    teacherId: s.teacher_id || s.teacherId || "",
     contact: s.contact, status: s.status, enrolled: s.enrolled,
   }));
 }
@@ -861,20 +843,41 @@ function patchScriptWithAPI() {
     const toVal  = document.getElementById("cm-to")?.value;
     const sub    = document.getElementById("cm-sub")?.value.trim();
     const body   = document.getElementById("cm-body")?.value.trim();
-    const attachment = document.getElementById("cm-attachment")?.files?.[0] || null;
     const sid    = document.getElementById("cm-sid")?.value || null;
     if (!toVal)       { toast("Please select a recipient.", "error"); return; }
-    if (!sub || (!body && !attachment)){ toast("Subject and a message or attachment are required.", "error"); return; }
-    if (attachment && attachment.size > 4 * 1024 * 1024) { toast("Attachments must be 4 MB or smaller.", "error"); return; }
+    if (!sub || !body){ toast("A subject and message are required.", "error"); return; }
     const [toRole, toId] = toVal.split("|");
+    if (toId === "all") {
+      if (u.role !== "admin" || !["teacher", "parent"].includes(toRole)) {
+        toast("Only administrators can message all teachers or parents.", "error");
+        return;
+      }
+      let result;
+      try {
+        result = await api.sendMessage({ toRole, toId, subject:sub, body, studentId:null });
+      } catch (error) {
+        toast(error.message || "The group message could not be sent.", "error");
+        return;
+      }
+      let refreshError = null;
+      try {
+        STATE.messages = _mapMessages(await api.getMessages());
+      } catch (error) {
+        refreshError = error;
+        console.error("[TrackEd] Group message was sent, but the inbox could not be refreshed:", error);
+      }
+      closeModal();
+      nav("messages");
+      toast(result.message || `Message sent to ${result.recipient_count} recipients.`);
+      if (refreshError) {
+        toast("Message sent, but the inbox could not be refreshed.", "error");
+      }
+      return;
+    }
     const newMessage = {
       id:`pending-${Date.now()}`,
       fromRole:u.role,fromId:u.id,fromName:u.name,toRole,toId,
-      subject:sub,body,attachment,
-      hasAttachment:Boolean(attachment),
-      attachmentName:attachment?.name||null,
-      attachmentMime:attachment?.type||null,
-      imageUrl:attachment?.type?.startsWith("image/")?URL.createObjectURL(attachment):null,
+      subject:sub,body,
       date:new Date().toISOString().split("T")[0],
       time:new Date().toLocaleTimeString("en-PH",{hour:"2-digit",minute:"2-digit"}),
       read:false,studentId:sid,thread:null,status:"sending",
@@ -895,25 +898,33 @@ function patchScriptWithAPI() {
     if (!name || !email) { toast("Name and email are required.", "error"); return; }
     const payload = { name, email };
     if (window._profilePic !== undefined) payload.avatar = window._profilePic || null;
-    if (u.role === "admin") payload.school = document.getElementById("pf-school")?.value.trim() || u.school;
+    if (u.role === "admin") payload.school = document.getElementById("pf-school")?.value.trim() || null;
     if (u.role !== "admin") {
       const phone = document.getElementById("pf-phone")?.value.trim();
-      if (!phone) { toast("Phone is required.", "error"); return; }
-      if (!/^\d{11}$/.test(phone)) { toast("Phone must be 11 digits.", "error"); return; }
-      payload.phone = phone;
+      if (phone && !/^\d{11}$/.test(phone)) { toast("Phone must be 11 digits.", "error"); return; }
+      payload.phone = phone || null;
     }
     try {
       const updated = await api.updateMe(payload);
       Object.assign(STATE.currentUser, updated);
+      if (u.role === "teacher") {
+        const teacher = STATE.teachers.find(item => String(item.id) === String(u.linked_id || u.id));
+        if (teacher) Object.assign(teacher, { name: updated.name, email: updated.email, phone: updated.phone });
+      } else if (u.role === "parent") {
+        const parent = STATE.parents.find(item => String(item.id) === String(u.linked_id || u.id));
+        if (parent) Object.assign(parent, { name: updated.name, email: updated.email, phone: updated.phone });
+        STATE.students.filter(student => String(student.parentId) === String(u.linked_id || u.id))
+          .forEach(student => {
+            student.parent = updated.name;
+            student.parentEmail = updated.email;
+          });
+      }
       setTopbarAvatar(STATE.currentUser);
       document.getElementById("tb-name").textContent = STATE.currentUser.name;
-      toast("Profile updated! ✓");
+      nav("profile");
+      toast("Profile updated successfully.");
     } catch(e) {
-      // Fallback: update locally
-      Object.assign(STATE.currentUser, payload);
-      setTopbarAvatar(STATE.currentUser);
-      document.getElementById("tb-name").textContent = STATE.currentUser.name;
-      toast("Profile updated (local).");
+      toast(e.message || "Profile could not be updated.", "error");
     }
   };
 

@@ -141,7 +141,7 @@ window.doLogout = async function() {
   buttons.forEach(({ button }) => {
     button.disabled = true;
     button.setAttribute("aria-busy", "true");
-    button.innerHTML = `<span class="action-spinner" aria-hidden="true"></span>Signing out…`;
+    button.innerHTML = `<span class="action-spinner" aria-hidden="true"></span>Signing out`;
   });
   if (window._trackedAdminRefreshTimer) {
     clearInterval(window._trackedAdminRefreshTimer);
@@ -345,21 +345,31 @@ function installPullToRefresh() {
     indicator.classList.remove("visible");
     indicator.hidden = true;
   };
+  const hasScrollableAncestor = target => {
+    let element = target;
+    while (element && element !== content) {
+      const style = window.getComputedStyle(element);
+      if (element.scrollHeight > element.clientHeight + 1 &&
+          /(auto|scroll|overlay)/.test(`${style.overflowY} ${style.overflow}`)) {
+        return true;
+      }
+      element = element.parentElement;
+    }
+    return false;
+  };
+  const isAtTop = () => content.scrollTop <= 0 &&
+    document.documentElement.scrollTop <= 0 &&
+    document.body.scrollTop <= 0 &&
+    window.scrollY <= 0;
 
   content.addEventListener("touchstart", event => {
     const touch = event.touches[0];
-    if (!touch || content.scrollTop > 0 || !STATE.currentUser || refreshing ||
-        event.target.closest("input, textarea, select, button, .modal-bg, .modal-bg *, .confirm-overlay")) {
+    const target = event.target instanceof Element ? event.target : event.target?.parentElement;
+    if (!touch || !isAtTop() || !STATE.currentUser || refreshing ||
+        target?.closest("input, textarea, select, button, .modal-bg, .modal-bg *, .confirm-overlay") ||
+        hasScrollableAncestor(target)) {
       gesture = null;
       return;
-    }
-    let element = event.target;
-    while (element && element !== content) {
-      if (element.scrollHeight > element.clientHeight + 1 && element.scrollTop > 0) {
-        gesture = null;
-        return;
-      }
-      element = element.parentElement;
     }
     gesture = { startY: touch.clientY, startX: touch.clientX };
   }, { passive: true });
@@ -369,7 +379,12 @@ function installPullToRefresh() {
     const touch = event.touches[0];
     if (!touch) return;
     const distance = touch.clientY - gesture.startY;
-    if (distance < 20 || Math.abs(touch.clientX - gesture.startX) > distance) {
+    if (distance <= 0 || Math.abs(touch.clientX - gesture.startX) > distance) {
+      gesture = null;
+      hideIndicator();
+      return;
+    }
+    if (distance < 20) {
       hideIndicator();
       return;
     }
@@ -381,7 +396,7 @@ function installPullToRefresh() {
     const touch = event.changedTouches[0];
     const distance = touch ? touch.clientY - gesture.startY : 0;
     gesture = null;
-    if (distance < 85 || refreshing) {
+    if (distance < 85 || !isAtTop() || refreshing) {
       hideIndicator();
       return;
     }
@@ -391,7 +406,6 @@ function installPullToRefresh() {
     try {
       await refreshActivePageData(page);
       nav(page);
-      toast("Content refreshed.");
     } catch (error) {
       console.error("[TrackEd] Pull-to-refresh failed:", error);
       toast(error.message || "Content could not be refreshed.", "error");

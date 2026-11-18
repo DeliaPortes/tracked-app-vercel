@@ -18,6 +18,7 @@ class TrackedApiClient {
 
   static const _configuredBaseUrl = String.fromEnvironment(
     'TRACKED_API_BASE_URL',
+    defaultValue: 'http://127.0.0.1:8000/api',
   );
   static const _timeout = Duration(seconds: 20);
 

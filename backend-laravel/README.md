@@ -182,11 +182,13 @@ after verifying that Laravel is configured for the separate
 `tracked_app_laravel` database, and apply the migration to the hosted API
 database as part of deployment.
 
-Message attachments require migrations
-`2026_11_12_000000_add_message_image_path` and
-`2026_11_16_000000_add_message_attachment_metadata`. The Render web entrypoint
-applies only these two migrations to the configured Laravel database; never
-point it at or run them against the legacy PHP database.
+Message attachments and school-year academic records require migrations
+`2026_11_12_000000_add_message_image_path`,
+`2026_11_16_000000_add_message_attachment_metadata`,
+`2026_11_17_000000_add_message_attachment_data`, and
+`2026_11_18_000000_add_school_year_academic_records`. The Render web entrypoint
+applies only these migrations to the configured Laravel database; never point
+it at or run them against the legacy PHP database.
 
 - CORS is restricted by `TRACKED_CORS_ALLOWED_ORIGINS`; configure the exact
   production app origins in the hosting provider's environment settings.

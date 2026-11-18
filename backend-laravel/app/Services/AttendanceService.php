@@ -19,21 +19,8 @@ class AttendanceService
 
     public function getFor(User $user): array
     {
-        $query = DB::table('attendance as a')
-            ->select(
-                'a.student_id',
-                'a.present',
-                'a.absent',
-                'a.half_day',
-                'a.tardy',
-                'a.late',
-                'a.total'
-            );
-
-        if ($user->role !== 'admin') {
-            $query->whereIn('a.student_id', $this->studentAccess->queryFor($user)->select('id'));
-        }
-
+        $studentIds = $this->studentAccess->queryFor($user)->pluck('id')->all();
+        $query = DB::table('attendance')->whereIn('student_id', $studentIds);
         $out = [];
         foreach ($query->get() as $row) {
             $out[$row->student_id] = [
@@ -47,16 +34,33 @@ class AttendanceService
             ];
         }
 
-        if ($out === []) {
-            return $out;
-        }
-
         $records = DB::table('attendance_records')
-            ->whereIn('student_id', array_keys($out))
-            ->get(['student_id', 'attendance_date', 'status']);
+            ->whereIn('student_id', $studentIds)
+            ->get(['student_id', 'attendance_date', 'status', 'school_year']);
+        $recordCounts = [];
+        $studentsWithRecords = [];
 
         foreach ($records as $record) {
-            $out[$record->student_id]['days'][$record->attendance_date] = $record->status;
+            $studentsWithRecords[$record->student_id] = true;
+            if ($record->school_year !== $this->studentAccess->schoolYearForStudent($record->student_id)) {
+                continue;
+            }
+            if (! isset($recordCounts[$record->student_id])) {
+                $recordCounts[$record->student_id] = [
+                    'present' => 0, 'absent' => 0, 'half_day' => 0, 'tardy' => 0, 'late' => 0, 'total' => 0, 'days' => [],
+                ];
+            }
+            foreach (self::STATUSES[$record->status] ?? [] as $field => $amount) {
+                $recordCounts[$record->student_id][$field] += $amount;
+            }
+            $recordCounts[$record->student_id]['total']++;
+            $recordCounts[$record->student_id]['days'][$record->attendance_date] = $record->status;
+        }
+
+        foreach (array_keys($studentsWithRecords) as $studentId) {
+            $out[$studentId] = $recordCounts[$studentId] ?? [
+                'present' => 0, 'absent' => 0, 'half_day' => 0, 'tardy' => 0, 'late' => 0, 'total' => 0, 'days' => [],
+            ];
         }
 
         return $out;
@@ -72,10 +76,19 @@ class AttendanceService
                     'Not allowed to mark attendance for this student.'
                 );
 
-                $existing = DB::table('attendance_records')
+                $existingRecord = DB::table('attendance_records')
                     ->where('student_id', $studentId)
                     ->where('attendance_date', $date)
-                    ->value('status');
+                    ->first(['status', 'school_year']);
+                $schoolYear = $this->studentAccess->schoolYearForStudent((string) $studentId);
+                abort_if(
+                    $existingRecord
+                        && $existingRecord->school_year !== null
+                        && $existingRecord->school_year !== $schoolYear,
+                    409,
+                    'This attendance record belongs to a different school year.'
+                );
+                $existing = $existingRecord->status ?? null;
 
                 $delta = array_fill_keys(['present', 'absent', 'half_day', 'tardy', 'late'], 0);
                 foreach (self::STATUSES[$existing] ?? [] as $field => $amount) {
@@ -87,7 +100,7 @@ class AttendanceService
 
                 DB::table('attendance_records')->updateOrInsert(
                     ['student_id' => $studentId, 'attendance_date' => $date],
-                    ['status' => $status]
+                    ['status' => $status, 'school_year' => $schoolYear]
                 );
 
                 $summary = DB::table('attendance')

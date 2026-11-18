@@ -55,7 +55,7 @@ void main() {
       expect(bootstrap, contains('completePasswordReset'));
       expect(api, contains('verify-reset-code'));
       expect(api, contains('remember }'));
-      expect(script, contains('Default Admin'));
+      expect(script, contains('api.getMessageRecipients()'));
       expect(script, contains('forgot-email'));
       expect(script, contains('canSaveFinalGradeOne'));
       expect(script, contains("m.status === 'sending' ? 'Sending…'"));

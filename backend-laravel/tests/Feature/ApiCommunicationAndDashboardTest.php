@@ -96,9 +96,11 @@ class ApiCommunicationAndDashboardTest extends TestCase
         $this->postJson('/api/messages', [
             'toRole' => 'parent',
             'toId' => 'P002',
-            'subject' => 'Unlinked parent',
-            'body' => 'Should not send without a student.',
-        ], $this->auth($teacher))->assertForbidden();
+            'subject' => 'Other parent',
+            'body' => 'A teacher may message a registered parent outside their class.',
+        ], $this->auth($teacher))
+            ->assertCreated()
+            ->assertJsonPath('message', 'Message sent.');
         Auth::forgetGuards();
 
         $sent = $this->postJson('/api/messages', [
@@ -168,45 +170,61 @@ class ApiCommunicationAndDashboardTest extends TestCase
             ->assertForbidden();
     }
 
-    public function test_messages_can_include_an_image_and_delete_one_message(): void
+    public function test_message_attachments_are_rejected_but_historical_files_remain_available(): void
     {
         $this->seedSchool();
         $this->seedStudent('S001', 'T001', 'P001', 'Grade 1', 'Sampaguita');
-        Storage::fake('local');
         $teacher = $this->makeUser('teacher', 'T001', 'teacher@example.test');
         $parent = $this->makeUser('parent', 'P001', 'parent@example.test');
         $otherTeacher = $this->makeUser('teacher', 'T002', 'otherteacher@example.test');
+        $image = UploadedFile::fake()->image('class-photo.png');
+        $expectedImage = $image->getContent();
 
-        $imageMessage = $this->post('/api/messages', [
+        $this->post('/api/messages', [
             'toRole' => 'parent',
             'toId' => 'P001',
             'subject' => 'Class photo',
-            'attachment' => UploadedFile::fake()->image('class-photo.png'),
+            'body' => 'This new attachment must be rejected.',
+            'attachment' => $image,
             'studentId' => 'S001',
         ], $this->auth($teacher))
-            ->assertCreated()
-            ->assertJsonPath('message', 'Message sent.')
-            ->assertJsonPath('delivery', 'in_app')
-            ->assertJsonPath('has_attachment', true)
-            ->assertJsonPath('attachment_name', 'class-photo.png')
-            ->assertJsonPath('attachment_mime', 'image/png');
+            ->assertUnprocessable();
+        $this->assertDatabaseCount('messages', 0);
         Auth::forgetGuards();
 
-        $imageId = $imageMessage->json('id');
-        $imagePath = DB::table('messages')->where('id', $imageId)->value('image_path');
-        Storage::disk('local')->assertExists($imagePath);
-        $this->get('/api/messages/'.$imageId.'/image')->assertForbidden();
-        $this->get($imageMessage->json('image_url'))->assertOk();
-        $this->get('/api/messages/'.$imageId.'/attachment', $this->auth($otherTeacher))->assertForbidden();
-        Auth::forgetGuards();
-        $this->get('/api/messages/'.$imageId.'/attachment', $this->auth($parent))->assertOk();
-        $this->getJson('/api/messages', $this->auth($parent))
+        $imageId = DB::table('messages')->insertGetId([
+            'from_role' => 'teacher',
+            'from_id' => 'T001',
+            'from_name' => 'Teacher One',
+            'to_role' => 'parent',
+            'to_id' => 'P001',
+            'subject' => 'Historical class photo',
+            'body' => '',
+            'date' => '2026-10-28',
+            'time' => '09:00 AM',
+            'is_read' => false,
+            'student_id' => 'S001',
+            'image_path' => null,
+            'attachment_name' => 'class-photo.png',
+            'attachment_mime' => 'image/png',
+            'attachment_data' => base64_encode($expectedImage),
+        ]);
+        $imageMessage = $this->getJson('/api/messages', $this->auth($parent))
             ->assertOk()
-            ->assertJsonStructure(['0' => ['image_url']])
+            ->assertJsonPath('0.id', $imageId)
             ->assertJsonPath('0.has_attachment', true)
             ->assertJsonPath('0.attachment_name', 'class-photo.png')
             ->assertJsonPath('0.attachment_mime', 'image/png')
             ->assertJsonMissingPath('0.image_path');
+        Auth::forgetGuards();
+
+        $this->get('/api/messages/'.$imageId.'/image')->assertForbidden();
+        $this->get($imageMessage->json('0.image_url'))->assertOk()->assertContent($expectedImage);
+        $this->get('/api/messages/'.$imageId.'/attachment', $this->auth($otherTeacher))->assertForbidden();
+        Auth::forgetGuards();
+        $this->get('/api/messages/'.$imageId.'/attachment', $this->auth($parent))
+            ->assertOk()
+            ->assertContent($expectedImage);
         Auth::forgetGuards();
 
         $textMessage = $this->postJson('/api/messages', [
@@ -225,7 +243,6 @@ class ApiCommunicationAndDashboardTest extends TestCase
         $this->deleteJson('/api/messages/'.$imageId, [], $this->auth($teacher))
             ->assertOk()
             ->assertExactJson(['message' => 'Message deleted.']);
-        Storage::disk('local')->assertMissing($imagePath);
         Auth::forgetGuards();
 
         $this->getJson('/api/messages', $this->auth($parent))
@@ -289,30 +306,115 @@ class ApiCommunicationAndDashboardTest extends TestCase
             ->assertExactJson(['message' => 'Conversation deleted.', 'deleted' => 0]);
     }
 
-    public function test_message_recipients_are_scoped_and_participants_can_edit_and_delete(): void
+    public function test_admin_can_message_individuals_and_all_active_teachers_or_parents(): void
+    {
+        $this->seedSchool();
+        DB::table('teachers')->insert([
+            'id' => 'T003',
+            'name' => 'Inactive Teacher',
+            'email' => 'inactive@example.test',
+            'grade' => 'Grade 3',
+            'section' => 'Gumamela',
+            'status' => 'inactive',
+        ]);
+        $admin = $this->makeUser('admin', 'A001', 'admin@example.test');
+        $teacherOne = $this->makeUser('teacher', 'T001', 'teacher1-user@example.test');
+        $teacherTwo = $this->makeUser('teacher', 'T002', 'teacher2-user@example.test');
+        $inactiveTeacher = $this->makeUser('teacher', 'T003', 'inactive-user@example.test');
+        $parentOne = $this->makeUser('parent', 'P001', 'parent1-user@example.test');
+        $parentTwo = $this->makeUser('parent', 'P002', 'parent2-user@example.test');
+
+        $this->getJson('/api/messages/recipients', $this->auth($admin))
+            ->assertOk()
+            ->assertJsonCount(4)
+            ->assertJsonMissingExact(['role' => 'teacher', 'id' => 'T003']);
+        Auth::forgetGuards();
+
+        $sentToTeachers = $this->postJson('/api/messages', [
+            'toRole' => 'teacher',
+            'toId' => 'all',
+            'subject' => 'Teacher announcement',
+            'body' => 'A message for active teachers.',
+        ], $this->auth($admin))
+            ->assertCreated()
+            ->assertJsonPath('recipient_count', 2);
+        $this->assertDatabaseCount('messages', 2);
+        $this->assertDatabaseHas('messages', ['subject' => 'Teacher announcement', 'to_id' => 'T001']);
+        $this->assertDatabaseHas('messages', ['subject' => 'Teacher announcement', 'to_id' => 'T002']);
+        $this->assertDatabaseMissing('messages', ['subject' => 'Teacher announcement', 'to_id' => 'T003']);
+        Auth::forgetGuards();
+
+        $this->getJson('/api/messages', $this->auth($teacherOne))
+            ->assertOk()
+            ->assertJsonCount(1)
+            ->assertJsonPath('0.body', 'A message for active teachers.');
+        Auth::forgetGuards();
+        $this->getJson('/api/messages', $this->auth($teacherTwo))
+            ->assertOk()
+            ->assertJsonCount(1);
+        Auth::forgetGuards();
+        $this->getJson('/api/messages', $this->auth($inactiveTeacher))
+            ->assertOk()
+            ->assertJsonCount(0);
+        Auth::forgetGuards();
+
+        $this->postJson('/api/messages', [
+            'toRole' => 'parent',
+            'toId' => 'all',
+            'subject' => 'Parent announcement',
+            'body' => 'A message for all registered parents.',
+        ], $this->auth($admin))
+            ->assertCreated()
+            ->assertJsonPath('recipient_count', 2);
+        $this->assertDatabaseHas('messages', ['subject' => 'Parent announcement', 'to_id' => 'P001']);
+        $this->assertDatabaseHas('messages', ['subject' => 'Parent announcement', 'to_id' => 'P002']);
+        Auth::forgetGuards();
+
+        $this->getJson('/api/messages', $this->auth($parentOne))
+            ->assertOk()
+            ->assertJsonCount(1)
+            ->assertJsonPath('0.body', 'A message for all registered parents.');
+        Auth::forgetGuards();
+        $this->getJson('/api/messages', $this->auth($parentTwo))
+            ->assertOk()
+            ->assertJsonCount(1);
+        Auth::forgetGuards();
+
+        $this->postJson('/api/messages', [
+            'toRole' => 'teacher',
+            'toId' => 'all',
+            'subject' => 'Unauthorized group',
+            'body' => 'Not allowed.',
+        ], $this->auth($teacherOne))->assertForbidden();
+    }
+
+    public function test_message_recipients_follow_role_rules_and_participants_can_edit_and_delete(): void
     {
         $this->seedSchool();
         $this->seedStudent('S001', 'T001', 'P001', 'Grade 1', 'Sampaguita');
+        $this->seedStudent('S003', 'T001', 'P001', 'Grade 1', 'Sampaguita');
         $this->seedStudent('S002', 'T002', 'P002', 'Grade 2', 'Rosal');
         $teacher = $this->makeUser('teacher', 'T001', 'teacher@example.test');
         $otherTeacher = $this->makeUser('teacher', 'T002', 'otherteacher@example.test');
         $parent = $this->makeUser('parent', 'P001', 'parent@example.test');
         $otherParent = $this->makeUser('parent', 'P002', 'otherparent@example.test');
         $admin = $this->makeUser('admin', 'A001', 'admin@example.test');
+        $this->makeUser('teacher', '', 'unlinked-teacher@example.test');
 
         $this->getJson('/api/messages/recipients', $this->auth($teacher))
             ->assertOk()
-            ->assertJsonCount(2)
+            ->assertJsonCount(4)
             ->assertJsonFragment(['role' => 'parent', 'id' => 'P001'])
             ->assertJsonFragment(['role' => 'admin', 'id' => 'A001'])
-            ->assertJsonMissingExact(['role' => 'parent', 'id' => 'P002']);
+            ->assertJsonFragment(['role' => 'parent', 'id' => 'P002'])
+            ->assertJsonFragment(['role' => 'teacher', 'id' => 'T002'])
+            ->assertJsonMissingExact(['role' => 'teacher', 'id' => 'T001']);
         Auth::forgetGuards();
 
         $this->getJson('/api/messages/recipients', $this->auth($parent))
             ->assertOk()
-            ->assertJsonCount(2)
+            ->assertJsonCount(1)
             ->assertJsonFragment(['role' => 'teacher', 'id' => 'T001'])
-            ->assertJsonFragment(['role' => 'admin', 'id' => 'A001'])
             ->assertJsonMissingExact(['role' => 'teacher', 'id' => 'T002']);
         Auth::forgetGuards();
 
@@ -320,6 +422,14 @@ class ApiCommunicationAndDashboardTest extends TestCase
             ->assertOk()
             ->assertJsonCount(4)
             ->assertJsonMissingExact(['role' => 'admin', 'id' => 'A001']);
+        Auth::forgetGuards();
+
+        $this->postJson('/api/messages', [
+            'toRole' => 'teacher',
+            'toId' => 'T002',
+            'subject' => 'Teacher coordination',
+            'body' => 'A teacher may message another registered teacher.',
+        ], $this->auth($teacher))->assertCreated();
         Auth::forgetGuards();
 
         $created = $this->postJson('/api/messages', [
@@ -612,6 +722,7 @@ class ApiCommunicationAndDashboardTest extends TestCase
             ['title' => 'All', 'body' => 'Everyone', 'type' => 'normal', 'is_read' => false, 'role' => 'all'],
             ['title' => 'Parents', 'body' => 'Parents', 'type' => 'normal', 'is_read' => false, 'role' => 'parent'],
             ['title' => 'Teachers', 'body' => 'Teachers', 'type' => 'normal', 'is_read' => false, 'role' => 'teacher'],
+            ['title' => 'New message from a teacher', 'body' => 'Message from Teacher One', 'type' => 'message', 'is_read' => false, 'role' => 'parent'],
         ]);
         $parent = $this->makeUser('parent', 'P001', 'parent@example.test');
 
@@ -619,7 +730,8 @@ class ApiCommunicationAndDashboardTest extends TestCase
             ->assertOk()
             ->assertJsonCount(2)
             ->assertJsonPath('0.read', false)
-            ->assertJsonMissingPath('0.is_read');
+            ->assertJsonMissingPath('0.is_read')
+            ->assertJsonMissing(['title' => 'New message from a teacher']);
         Auth::forgetGuards();
 
         $this->postJson('/api/notifications/mark-read', [], $this->auth($parent))
@@ -628,6 +740,7 @@ class ApiCommunicationAndDashboardTest extends TestCase
         $this->assertDatabaseHas('notifications', ['title' => 'All', 'is_read' => true]);
         $this->assertDatabaseHas('notifications', ['title' => 'Parents', 'is_read' => true]);
         $this->assertDatabaseHas('notifications', ['title' => 'Teachers', 'is_read' => false]);
+        $this->assertDatabaseHas('notifications', ['title' => 'New message from a teacher', 'is_read' => false]);
     }
 
     public function test_dashboard_aggregates_are_scoped_for_admin_teacher_and_parent(): void
@@ -654,7 +767,7 @@ class ApiCommunicationAndDashboardTest extends TestCase
             ->assertOk()
             ->assertExactJson([
                 'students' => 1,
-                'classAverage' => 80,
+                'classAverage' => 'Benchmarking (Naipamamalas)',
                 'attendanceRate' => 75,
                 'unreadMessages' => 0,
             ]);

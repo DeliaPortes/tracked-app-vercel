@@ -45,13 +45,29 @@ class GradeController extends Controller
     public function bulkUpdate(Request $request, GradeService $grades): JsonResponse
     {
         abort_unless(in_array($request->user()->role, ['teacher', 'admin'], true), 403, 'Not allowed.');
-        $data = $request->validate([
-            '*' => ['required', 'array'],
-            '*.*' => ['required', 'array', 'size:4'],
-            '*.*.*' => ['required', 'integer', 'between:0,100'],
-        ]);
+        if (array_key_exists('grades', $request->all())) {
+            $data = $request->validate([
+                'grades' => ['sometimes', 'array'],
+                'grades.*' => ['array'],
+                'grades.*.*' => ['array', 'size:4'],
+                'grades.*.*.*' => ['required', 'integer', 'between:0,100'],
+                'observations' => ['sometimes', 'array'],
+                'observations.*' => ['array'],
+                'observations.*.*' => ['present', 'string', 'max:500'],
+            ]);
+            $gradeData = $data['grades'] ?? [];
+            $observations = $data['observations'] ?? [];
+        } else {
+            $gradeData = $request->validate([
+                '*' => ['required', 'array'],
+                '*.*' => ['required', 'array', 'size:4'],
+                '*.*.*' => ['required', 'integer', 'between:0,100'],
+            ]);
+            $observations = [];
+        }
+        abort_if($gradeData === [] && $observations === [], 422, 'At least one grade or observation is required.');
 
-        foreach ($data as $subjects) {
+        foreach ($gradeData as $subjects) {
             foreach ($subjects as $subject => $_scores) {
                 Validator::make(
                     ['subject' => $subject],
@@ -60,7 +76,16 @@ class GradeController extends Controller
             }
         }
 
-        $grades->save($request->user(), $data);
+        foreach ($observations as $subjects) {
+            foreach ($subjects as $subject => $_observation) {
+                Validator::make(
+                    ['subject' => $subject],
+                    ['subject' => ['required', 'string', 'max:100']]
+                )->validate();
+            }
+        }
+
+        $grades->save($request->user(), $gradeData, $observations);
 
         return response()->json(['message' => 'Grades saved.']);
     }

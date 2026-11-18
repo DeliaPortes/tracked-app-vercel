@@ -26,6 +26,28 @@ class StudentAccess
             || $this->queryFor($user)->where('id', $studentId)->exists();
     }
 
+    public function schoolYearForStudent(string $studentId): ?string
+    {
+        $student = DB::table('students')
+            ->where('id', $studentId)
+            ->first(['grade', 'section', 'teacher_id']);
+        if (! $student) {
+            return null;
+        }
+
+        $year = DB::table('classes')
+            ->where('grade', $student->grade)
+            ->where('section', $student->section)
+            ->where(function ($query) use ($student): void {
+                $query->where('teacher_id', $student->teacher_id)
+                    ->orWhereNull('teacher_id');
+            })
+            ->orderByRaw('CASE WHEN teacher_id = ? THEN 0 ELSE 1 END', [$student->teacher_id])
+            ->value('year');
+
+        return is_string($year) && $year !== '' ? $year : null;
+    }
+
     public function nextId(string $table, string $prefix, int $digits = 3): string
     {
         do {

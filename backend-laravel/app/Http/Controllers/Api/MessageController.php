@@ -7,13 +7,11 @@ use App\Jobs\SendPushNotification;
 use App\Services\StudentAccess;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\URL;
 use Illuminate\Validation\Rule;
-use Illuminate\Validation\ValidationException;
-use Symfony\Component\HttpFoundation\BinaryFileResponse;
+use Symfony\Component\HttpFoundation\Response;
 
 class MessageController extends Controller
 {
@@ -34,20 +32,41 @@ class MessageController extends Controller
         if (isset($validated['after'])) {
             $query->where('id', '>', $validated['after']);
         }
+        $query->select([
+            'id',
+            'from_role',
+            'from_id',
+            'from_name',
+            'to_role',
+            'to_id',
+            'subject',
+            'body',
+            'date',
+            'time',
+            'is_read',
+            'student_id',
+            'thread_id',
+            'image_path',
+            'attachment_name',
+            'attachment_mime',
+        ])->selectRaw('CASE WHEN attachment_data IS NOT NULL THEN 1 ELSE 0 END AS has_attachment_data');
         $messages = $query->orderBy('id')->get();
 
         return response()->json($messages->map(function (object $message): array {
             $record = (array) $message;
             $record['read'] = (bool) $record['is_read'];
             $imagePath = $record['image_path'] ?? null;
-            $record['has_attachment'] = ! empty($imagePath);
+            $hasAttachment = ! empty($imagePath) || ! empty($record['has_attachment_data']);
+            $record['has_attachment'] = $hasAttachment;
             $record['attachment_name'] = $record['attachment_name'] ?? null;
             $record['attachment_mime'] = $record['attachment_mime'] ?? null;
-            $record['image_url'] = $imagePath
+            $isImage = str_starts_with((string) $record['attachment_mime'], 'image/');
+            $record['image_url'] = $hasAttachment && $isImage
                 ? URL::temporarySignedRoute('messages.image', now()->addDays(7), ['message' => $record['id']])
                 : null;
             unset($record['is_read']);
             unset($record['image_path']);
+            unset($record['has_attachment_data']);
 
             return $record;
         }));
@@ -56,36 +75,43 @@ class MessageController extends Controller
     public function recipients(Request $request): JsonResponse
     {
         $user = $request->user();
-        if ($user->role === 'admin') {
+        if (in_array($user->role, ['admin', 'teacher'], true)) {
             $allUsers = DB::table('users')
                 ->where('id', '<>', $user->id)
+                ->whereIn('role', ['admin', 'teacher', 'parent'])
+                ->whereNotNull('linked_id')
+                ->where('linked_id', '<>', '')
+                ->where(function ($query): void {
+                    $query->where('role', 'admin')
+                        ->orWhere(function ($teachers): void {
+                            $teachers->where('role', 'teacher')
+                                ->whereIn('linked_id', DB::table('teachers')->select('id')->where('status', 'active'));
+                        })
+                        ->orWhere(function ($parents): void {
+                            $parents->where('role', 'parent')
+                                ->whereIn('linked_id', DB::table('parents')->select('id'));
+                        });
+                })
                 ->orderBy('name')
                 ->get(['role', 'linked_id as id', 'name']);
 
             return response()->json($allUsers);
         }
-
-        $admins = DB::table('users')
-            ->where('role', 'admin')
-            ->select('role', 'linked_id as id', 'name');
-
-        if ($user->role === 'teacher') {
-            $related = DB::table('users as u')
-                ->join('students as s', 's.parent_id', '=', 'u.linked_id')
-                ->where('u.role', 'parent')
-                ->where('s.teacher_id', $user->linked_id)
-                ->select('u.role', 'u.linked_id as id', 'u.name');
-        } elseif ($user->role === 'parent') {
-            $related = DB::table('users as u')
-                ->join('students as s', 's.teacher_id', '=', 'u.linked_id')
-                ->where('u.role', 'teacher')
-                ->where('s.parent_id', $user->linked_id)
-                ->select('u.role', 'u.linked_id as id', 'u.name');
-        } else {
+        if ($user->role !== 'parent') {
             return response()->json([]);
         }
 
-        return response()->json($admins->union($related)->orderBy('name')->get());
+        $related = DB::table('students as s')
+            ->join('users as u', 'u.linked_id', '=', 's.teacher_id')
+            ->where('s.parent_id', $user->linked_id)
+            ->where('u.role', 'teacher')
+            ->whereNotNull('u.linked_id')
+            ->where('u.linked_id', '<>', '')
+            ->distinct()
+            ->orderBy('u.name')
+            ->get(['u.role', 'u.linked_id as id', 'u.name']);
+
+        return response()->json($related);
     }
 
     public function store(Request $request, StudentAccess $students): JsonResponse
@@ -94,19 +120,74 @@ class MessageController extends Controller
             'toRole' => ['required', Rule::in(['teacher', 'parent', 'admin'])],
             'toId' => ['required', 'string', 'max:20'],
             'subject' => ['required', 'string', 'max:255'],
-            'body' => ['nullable', 'string', 'required_without_all:attachment,image'],
-            'attachment' => ['sometimes', 'nullable', 'file', 'max:4096'],
-            'image' => ['sometimes', 'nullable', 'image', 'mimes:jpeg,jpg,png,gif,webp', 'max:5120'],
+            'body' => ['required', 'string'],
+            'attachment' => ['prohibited'],
+            'image' => ['prohibited'],
             'studentId' => ['sometimes', 'nullable', 'string', 'exists:students,id'],
             'thread' => ['sometimes', 'nullable', 'integer', 'min:1'],
         ]);
-        $attachment = $request->file('attachment') ?? $request->file('image');
-        $attachmentName = $attachment ? $this->safeAttachmentName($attachment->getClientOriginalName()) : null;
-        $attachmentMime = $attachment?->getMimeType();
-        if ($attachment && ! $this->isSupportedAttachment($attachment, $attachmentMime)) {
-            throw ValidationException::withMessages([
-                'attachment' => 'Supported attachments are images, PDF, Word, Excel, PowerPoint, or text files.',
-            ]);
+
+        $user = $request->user();
+        abort_unless(in_array($user->role, ['admin', 'teacher', 'parent'], true), 403, 'Not allowed.');
+        if ($data['toId'] === 'all') {
+            abort_unless($user->role === 'admin', 403, 'Only administrators can message a recipient group.');
+            abort_unless(in_array($data['toRole'], ['teacher', 'parent'], true), 422, 'Invalid recipient group.');
+            abort_if(! empty($data['studentId']), 422, 'Group messages cannot be linked to one student.');
+
+            $recipients = DB::table('users as u')
+                ->where('u.role', $data['toRole'])
+                ->whereNotNull('u.linked_id')
+                ->where('u.linked_id', '<>', '')
+                ->when($data['toRole'] === 'teacher', function ($query): void {
+                    $query->join('teachers as t', 't.id', '=', 'u.linked_id')->where('t.status', 'active');
+                }, function ($query): void {
+                    $query->join('parents as p', 'p.id', '=', 'u.linked_id');
+                })
+                ->get(['u.id', 'u.linked_id']);
+            abort_if($recipients->isEmpty(), 422, 'No active recipients are available for this group.');
+
+            $ids = DB::transaction(function () use ($data, $user, $recipients): array {
+                $ids = [];
+                foreach ($recipients as $recipient) {
+                    $id = DB::table('messages')->insertGetId([
+                        'from_role' => $user->role,
+                        'from_id' => $user->linked_id,
+                        'from_name' => $user->name,
+                        'to_role' => $data['toRole'],
+                        'to_id' => $recipient->linked_id,
+                        'subject' => $data['subject'],
+                        'body' => $data['body'],
+                        'date' => now()->toDateString(),
+                        'time' => now()->format('h:i A'),
+                        'is_read' => false,
+                        'student_id' => null,
+                        'thread_id' => $data['thread'] ?? null,
+                        'image_path' => null,
+                        'attachment_name' => null,
+                        'attachment_mime' => null,
+                        'attachment_data' => null,
+                    ]);
+                    $ids[] = $id;
+
+                    DB::table('device_tokens')
+                        ->where('user_id', $recipient->id)
+                        ->pluck('id')
+                        ->each(fn ($deviceId) => SendPushNotification::dispatch(
+                            (int) $deviceId,
+                            $user->name,
+                            mb_strimwidth($data['body'], 0, 180, '…')
+                        )->afterCommit());
+                }
+
+                return $ids;
+            });
+
+            return response()->json([
+                'ids' => $ids,
+                'recipient_count' => count($ids),
+                'message' => 'Message sent to '.$recipients->count().' '.($data['toRole'] === 'teacher' ? 'teachers.' : 'parents.'),
+                'delivery' => 'in_app',
+            ], 201);
         }
 
         $recipient = DB::table('users')
@@ -114,29 +195,58 @@ class MessageController extends Controller
             ->where('linked_id', $data['toId'])
             ->first(['id']);
         abort_if(! $recipient, 404, 'Recipient not found.');
+        if ($user->role === 'admin' && $data['toRole'] === 'teacher') {
+            abort_unless(
+                DB::table('teachers')->where('id', $data['toId'])->where('status', 'active')->exists(),
+                404,
+                'Active teacher not found.'
+            );
+        }
+        if ($user->role === 'admin' && $data['toRole'] === 'parent') {
+            abort_unless(DB::table('parents')->where('id', $data['toId'])->exists(), 404, 'Parent not found.');
+        }
 
-        $user = $request->user();
+        abort_if($user->role === $data['toRole'] && $user->linked_id === $data['toId'], 403, 'You cannot message yourself.');
+        if ($user->role === 'parent') {
+            abort_unless(in_array($data['toRole'], ['admin', 'teacher'], true), 403, 'Not allowed.');
+        }
         if (! empty($data['studentId'])) {
             abort_unless($students->canAccess($user, $data['studentId']), 403, 'Not allowed.');
         }
-        if ($user->role === 'teacher' && $data['toRole'] === 'parent') {
-            $parentStudents = DB::table('students')
-                ->where('parent_id', $data['toId'])
-                ->where('teacher_id', $user->linked_id);
-            abort_unless($parentStudents->exists(), 403, 'You can only message parents of your students.');
-            if (! empty($data['studentId'])) {
-                abort_unless(
-                    $parentStudents->where('id', $data['studentId'])->exists(),
-                    403,
-                    'The selected student is not linked to this parent.'
-                );
-            }
+        if ($user->role === 'teacher' && $data['toRole'] === 'parent' && ! empty($data['studentId'])) {
+            abort_unless(
+                DB::table('students')
+                    ->where('id', $data['studentId'])
+                    ->where('parent_id', $data['toId'])
+                    ->exists(),
+                403,
+                'The selected student is not linked to this parent.'
+            );
         }
         if ($user->role === 'parent' && $data['toRole'] === 'teacher') {
             $teacherStudents = DB::table('students')
                 ->where('parent_id', $user->linked_id)
                 ->where('teacher_id', $data['toId']);
-            abort_unless($teacherStudents->exists(), 403, 'You can only message your child’s teacher.');
+            $hasConversation = DB::table('messages')
+                ->where(function ($query) use ($user, $data): void {
+                    $query->where(function ($sent) use ($user, $data): void {
+                        $sent->where('from_role', 'parent')
+                            ->where('from_id', $user->linked_id)
+                            ->where('to_role', 'teacher')
+                            ->where('to_id', $data['toId']);
+                    })->orWhere(function ($received) use ($user, $data): void {
+                        $received->where('from_role', 'teacher')
+                            ->where('from_id', $data['toId'])
+                            ->where('to_role', 'parent')
+                            ->where('to_id', $user->linked_id);
+                    });
+                })
+                ->exists();
+            abort_unless(
+                $teacherStudents->exists() || $hasConversation,
+                403,
+                'You can only message your child’s teacher or reply to an existing conversation.'
+            );
             if (! empty($data['studentId'])) {
                 abort_unless(
                     $teacherStudents->where('id', $data['studentId'])->exists(),
@@ -153,7 +263,7 @@ class MessageController extends Controller
             'to_role' => $data['toRole'],
             'to_id' => $data['toId'],
             'subject' => $data['subject'],
-            'body' => $data['body'] ?? '',
+            'body' => $data['body'],
             'date' => now()->toDateString(),
             'time' => now()->format('h:i A'),
             'is_read' => false,
@@ -162,24 +272,8 @@ class MessageController extends Controller
             'image_path' => null,
             'attachment_name' => null,
             'attachment_mime' => null,
+            'attachment_data' => null,
         ]);
-        $attachmentPath = $attachment?->storeAs("message-attachments/{$id}", $attachmentName, 'local');
-        if ($attachment && ! $attachmentPath) {
-            DB::table('messages')->where('id', $id)->delete();
-            abort(500, 'The attachment could not be stored.');
-        }
-        if ($attachmentPath) {
-            $updated = DB::table('messages')->where('id', $id)->update([
-                'image_path' => $attachmentPath,
-                'attachment_name' => $attachmentName,
-                'attachment_mime' => $attachmentMime,
-            ]);
-            if (! $updated) {
-                Storage::disk('local')->delete($attachmentPath);
-                DB::table('messages')->where('id', $id)->delete();
-                abort(500, 'The attachment metadata could not be saved.');
-            }
-        }
 
         DB::table('device_tokens')
             ->where('user_id', $recipient->id)
@@ -187,17 +281,15 @@ class MessageController extends Controller
             ->each(fn ($deviceId) => SendPushNotification::dispatch(
                 (int) $deviceId,
                 $user->name,
-                mb_strimwidth($data['body'] ?? 'Image attachment', 0, 180, '…')
+                mb_strimwidth($data['body'], 0, 180, '…')
             )->afterCommit());
 
         return response()->json([
             'id' => $id,
-            'image_url' => $attachmentPath
-                ? URL::temporarySignedRoute('messages.image', now()->addDays(7), ['message' => $id])
-                : null,
-            'has_attachment' => (bool) $attachmentPath,
-            'attachment_name' => $attachmentName,
-            'attachment_mime' => $attachmentMime,
+            'image_url' => null,
+            'has_attachment' => false,
+            'attachment_name' => null,
+            'attachment_mime' => null,
             'message' => 'Message sent.',
             'delivery' => 'in_app',
         ], 201);
@@ -213,10 +305,14 @@ class MessageController extends Controller
             ->where('id', $message)
             ->where('from_role', $user->role)
             ->where('from_id', $user->linked_id)
-            ->first(['image_path']);
+            ->first(['image_path', 'attachment_data']);
         abort_if(! $record, 404, 'Message not found or you are not its sender.');
         $body = $data['body'] ?? '';
-        abort_if(trim($body) === '' && ! $record->image_path, 422, 'A message or attachment is required.');
+        abort_if(
+            trim($body) === '' && ! $record->image_path && $record->attachment_data === null,
+            422,
+            'A message or attachment is required.'
+        );
 
         DB::table('messages')
             ->where('id', $message)
@@ -248,12 +344,12 @@ class MessageController extends Controller
         return response()->json(['message' => 'Marked as read.']);
     }
 
-    public function showAttachment(Request $request, string $message): BinaryFileResponse
+    public function showAttachment(Request $request, string $message): Response
     {
         $user = $request->user();
         $record = DB::table('messages')
             ->where('id', $message)
-            ->first(['from_role', 'from_id', 'to_role', 'to_id', 'image_path', 'attachment_name', 'attachment_mime']);
+            ->first(['from_role', 'from_id', 'to_role', 'to_id', 'image_path', 'attachment_name', 'attachment_mime', 'attachment_data']);
         abort_if(! $record, 404, 'Message not found.');
         $isSender = $record->from_role === $user->role && $record->from_id === $user->linked_id;
         $isRecipient = $record->to_role === $user->role && $record->to_id === $user->linked_id;
@@ -262,11 +358,11 @@ class MessageController extends Controller
         return $this->attachmentResponse($record, 'private, no-store');
     }
 
-    public function showImage(string $message): BinaryFileResponse
+    public function showImage(string $message): Response
     {
         $record = DB::table('messages')
             ->where('id', $message)
-            ->first(['image_path', 'attachment_name', 'attachment_mime']);
+            ->first(['image_path', 'attachment_name', 'attachment_mime', 'attachment_data']);
         abort_if(! $record, 404, 'Message not found.');
 
         return $this->attachmentResponse($record, 'private, max-age=3600');
@@ -339,16 +435,23 @@ class MessageController extends Controller
         ]);
     }
 
-    private function attachmentResponse(object $record, string $cacheControl): BinaryFileResponse
+    private function attachmentResponse(object $record, string $cacheControl): Response
     {
-        abort_if(! $record->image_path, 404, 'Message has no attachment.');
-        abort_unless(Storage::disk('local')->exists($record->image_path), 404, 'Attachment not found.');
-
-        $mime = $record->attachment_mime ?: Storage::disk('local')->mimeType($record->image_path) ?: 'application/octet-stream';
-        $filename = $this->safeAttachmentName($record->attachment_name ?: basename($record->image_path));
+        if ($record->attachment_data !== null) {
+            $contents = base64_decode($record->attachment_data, true);
+            abort_if($contents === false, 500, 'Attachment data is invalid.');
+            $mime = $record->attachment_mime ?: 'application/octet-stream';
+            $filename = $this->safeAttachmentName($record->attachment_name ?: 'attachment');
+        } else {
+            abort_if(! $record->image_path, 404, 'Message has no attachment.');
+            abort_unless(Storage::disk('local')->exists($record->image_path), 404, 'Attachment not found.');
+            $contents = Storage::disk('local')->get($record->image_path);
+            $mime = $record->attachment_mime ?: Storage::disk('local')->mimeType($record->image_path) ?: 'application/octet-stream';
+            $filename = $this->safeAttachmentName($record->attachment_name ?: basename($record->image_path));
+        }
         $disposition = str_starts_with($mime, 'image/') ? 'inline' : 'attachment';
 
-        return response()->file(Storage::disk('local')->path($record->image_path), [
+        return response($contents, 200, [
             'Content-Type' => $mime,
             'Content-Disposition' => $disposition.'; filename="'.$filename.'"',
             'X-Content-Type-Options' => 'nosniff',
@@ -364,40 +467,4 @@ class MessageController extends Controller
         return mb_strimwidth($name !== '' ? $name : 'attachment', 0, 255, '');
     }
 
-    private function isSupportedAttachment(UploadedFile $file, ?string $mime): bool
-    {
-        $allowedTypes = [
-            'jpg' => ['image/jpeg'],
-            'jpeg' => ['image/jpeg'],
-            'png' => ['image/png'],
-            'gif' => ['image/gif'],
-            'webp' => ['image/webp'],
-            'pdf' => ['application/pdf'],
-            'doc' => ['application/msword', 'application/x-ole-storage'],
-            'docx' => [
-                'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-                'application/zip',
-                'application/x-zip',
-                'application/x-zip-compressed',
-            ],
-            'xls' => ['application/vnd.ms-excel', 'application/x-ole-storage'],
-            'xlsx' => [
-                'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-                'application/zip',
-                'application/x-zip',
-                'application/x-zip-compressed',
-            ],
-            'ppt' => ['application/vnd.ms-powerpoint', 'application/x-ole-storage'],
-            'pptx' => [
-                'application/vnd.openxmlformats-officedocument.presentationml.presentation',
-                'application/zip',
-                'application/x-zip',
-                'application/x-zip-compressed',
-            ],
-            'txt' => ['text/plain'],
-        ];
-        $extension = strtolower($file->getClientOriginalExtension());
-
-        return isset($allowedTypes[$extension]) && in_array($mime, $allowedTypes[$extension], true);
-    }
 }

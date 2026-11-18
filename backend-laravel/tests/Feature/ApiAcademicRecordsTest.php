@@ -34,7 +34,10 @@ class ApiAcademicRecordsTest extends TestCase
         Auth::forgetGuards();
         $this->getJson('/api/grades', $this->auth($teacher))
             ->assertOk()
-            ->assertExactJson(['S001' => ['math' => [80, 81, 82, 83]]]);
+            ->assertExactJson([
+                'grades' => ['S001' => ['math' => [80, 81, 82, 83]]],
+                'observations' => [],
+            ]);
         Auth::forgetGuards();
 
         $parent = $this->makeUser('parent', 'P001', 'parent@example.test');
@@ -45,7 +48,10 @@ class ApiAcademicRecordsTest extends TestCase
         Auth::forgetGuards();
         $this->getJson('/api/grades', $this->auth($parent))
             ->assertOk()
-            ->assertExactJson(['S001' => ['math' => [80, 81, 82, 83]]]);
+            ->assertExactJson([
+                'grades' => ['S001' => ['math' => [80, 81, 82, 83]]],
+                'observations' => [],
+            ]);
     }
 
     public function test_teacher_cannot_read_or_change_another_teachers_student(): void
@@ -91,7 +97,10 @@ class ApiAcademicRecordsTest extends TestCase
         Auth::forgetGuards();
         $this->getJson('/api/grades', $headers)
             ->assertOk()
-            ->assertExactJson(['S001' => ['math' => [80, 81, 82, 83]]]);
+            ->assertExactJson([
+                'grades' => ['S001' => ['math' => [80, 81, 82, 83]]],
+                'observations' => [],
+            ]);
         Auth::forgetGuards();
         $this->getJson('/api/attendance', $headers)
             ->assertOk()
@@ -181,8 +190,8 @@ class ApiAcademicRecordsTest extends TestCase
     public function test_teacher_grade_entry_creates_one_parent_alert_for_a_failing_score(): void
     {
         $this->seedClassroom();
-        $this->makeStudent('S001', 'T001', 'P001', 'Child One');
-        $parent = $this->makeUser('parent', 'P001', 'parent@example.test');
+        $this->makeStudent('S002', 'T002', 'P002', 'Child Two');
+        $parent = $this->makeUser('parent', 'P002', 'parent2@example.test');
         $device = $parent->deviceTokens()->create([
             'token' => 'parent-device-token',
             'token_hash' => hash('sha256', 'parent-device-token'),
@@ -190,29 +199,79 @@ class ApiAcademicRecordsTest extends TestCase
         ]);
         Queue::fake();
         Mail::fake();
-        $teacher = $this->makeUser('teacher', 'T001', 'teacher@example.test');
+        $teacher = $this->makeUser('teacher', 'T002', 'teacher2@example.test');
         $payload = ['q1' => 60, 'q2' => 80, 'q3' => 80, 'q4' => 80];
 
-        $this->putJson('/api/grades/S001/math', $payload, $this->auth($teacher))
+        $this->putJson('/api/grades/S002/math', $payload, $this->auth($teacher))
             ->assertOk()
             ->assertJsonPath('scores.0', 60);
         Queue::assertPushed(SendPushNotification::class, fn (SendPushNotification $job): bool => $job->deviceId === $device->id
-            && $job->title === 'Academic Alert: S001 - Math (Q1)');
-        Mail::assertQueued(AcademicAlertMail::class, fn (AcademicAlertMail $mail): bool => $mail->hasTo('parent@example.test')
-            && $mail->alertTitle === 'Academic Alert: S001 - Math (Q1)'
+            && $job->title === 'Academic Alert: S002 - Math (Q1)');
+        Mail::assertQueued(AcademicAlertMail::class, fn (AcademicAlertMail $mail): bool => $mail->hasTo('parent2@example.test')
+            && $mail->alertTitle === 'Academic Alert: S002 - Math (Q1)'
             && str_contains($mail->alertBody, 'score of 60')
             && str_contains($mail->render(), 'score of 60'));
         $this->assertDatabaseHas('messages', [
             'to_role' => 'parent',
-            'to_id' => 'P001',
-            'student_id' => 'S001',
+            'to_id' => 'P002',
+            'student_id' => 'S002',
         ]);
 
         Auth::forgetGuards();
-        $this->putJson('/api/grades/S001/math', $payload, $this->auth($teacher))->assertOk();
+        $this->putJson('/api/grades/S002/math', $payload, $this->auth($teacher))->assertOk();
         $this->assertDatabaseCount('messages', 1);
         Queue::assertPushed(SendPushNotification::class, 1);
         Mail::assertQueued(AcademicAlertMail::class, 1);
+    }
+
+    public function test_grade_one_uses_descriptive_levels_and_preserves_legacy_scores(): void
+    {
+        $this->seedClassroom();
+        $this->makeStudent('S001', 'T001', 'P001', 'Child One');
+        $this->makeStudent('S003', 'T001', 'P001', 'Child Three');
+        DB::table('grades')->insert([
+            'student_id' => 'S003',
+            'subject' => 'math',
+            'q1' => 88,
+            'q2' => 90,
+            'q3' => 87,
+            'q4' => 91,
+        ]);
+        $this->makeUser('parent', 'P001', 'parent@example.test');
+        $teacher = $this->makeUser('teacher', 'T001', 'teacher@example.test');
+        Queue::fake();
+        Mail::fake();
+
+        $this->putJson('/api/grades/S001/math', [
+            'q1' => 90, 'q2' => 85, 'q3' => 75, 'q4' => 0,
+        ], $this->auth($teacher))->assertUnprocessable();
+        $this->assertDatabaseMissing('grades', ['student_id' => 'S001', 'subject' => 'math']);
+
+        $payload = ['q1' => 65, 'q2' => 85, 'q3' => 95, 'q4' => 75];
+        $this->putJson('/api/grades/S001/math', $payload, $this->auth($teacher))
+            ->assertOk()
+            ->assertJsonPath('scores', [65, 85, 95, 75]);
+        $this->assertDatabaseHas('messages', [
+            'subject' => 'Academic Alert: S001 - Math (Q1)',
+            'body' => 'Child One received Grade 1 performance level D - Developing (Nagpapaunlad) in Math for Q1. Additional support may be needed.',
+        ]);
+        Mail::assertQueued(AcademicAlertMail::class, fn (AcademicAlertMail $mail): bool => str_contains(
+            $mail->alertBody,
+            'performance level D - Developing (Nagpapaunlad)'
+        ));
+
+        Auth::forgetGuards();
+        $this->putJson('/api/grades/S003/math', [
+            'q1' => 88, 'q2' => 85, 'q3' => 87, 'q4' => 95,
+        ], $this->auth($teacher))->assertOk();
+        $this->assertDatabaseHas('grades', [
+            'student_id' => 'S003',
+            'subject' => 'math',
+            'q1' => 88,
+            'q2' => 85,
+            'q3' => 87,
+            'q4' => 95,
+        ]);
     }
 
     public function test_bulk_grade_validation_and_student_scope_are_enforced(): void
@@ -223,7 +282,7 @@ class ApiAcademicRecordsTest extends TestCase
         $teacher = $this->makeUser('teacher', 'T001', 'teacher@example.test');
 
         $this->putJson('/api/grades/bulk', [
-            'S001' => ['math' => [80, 81, 82, 83]],
+            'S001' => ['math' => [85, 85, 85, 85]],
             'S002' => ['math' => [60, 61, 62, 63]],
         ], $this->auth($teacher))
             ->assertForbidden();
@@ -235,6 +294,79 @@ class ApiAcademicRecordsTest extends TestCase
             'S001' => ['math' => [80, 101, 82, 83]],
         ], $this->auth($teacher))
             ->assertUnprocessable();
+    }
+
+    public function test_client_bulk_grade_contract_saves_observations_and_separates_school_years(): void
+    {
+        $this->seedClassroom();
+        $this->makeStudent('S001', 'T001', 'P001', 'Child One');
+        DB::table('classes')->insert([
+            'id' => 'C001',
+            'grade' => 'Grade 1',
+            'section' => 'Sampaguita',
+            'teacher_id' => 'T001',
+            'year' => '2025-2026',
+        ]);
+        DB::table('grades')->insert([
+            'student_id' => 'S001',
+            'subject' => 'math',
+            'school_year' => '2025-2026',
+            'q1' => 75,
+            'q2' => 85,
+            'q3' => 95,
+            'q4' => 85,
+        ]);
+        DB::table('attendance_records')->insert([
+            'student_id' => 'S001',
+            'attendance_date' => '2026-03-01',
+            'status' => 'Present',
+            'school_year' => '2025-2026',
+        ]);
+        $teacher = $this->makeUser('teacher', 'T001', 'teacher@example.test');
+
+        $this->putJson('/api/grades/bulk', [
+            'grades' => ['S001' => ['math' => [85, 85, 95, 85]]],
+            'observations' => ['S001' => ['math' => 'Good progress']],
+        ], $this->auth($teacher))
+            ->assertOk()
+            ->assertExactJson(['message' => 'Grades saved.']);
+        $this->assertDatabaseCount('grades', 1);
+        $this->assertDatabaseHas('grades', [
+            'student_id' => 'S001',
+            'subject' => 'math',
+            'school_year' => '2025-2026',
+            'q1' => 85,
+            'observation' => 'Good progress',
+        ]);
+        Auth::forgetGuards();
+
+        $this->patchJson('/api/classes/school-year', ['year' => '2026-2027'], $this->auth($teacher))
+            ->assertOk()
+            ->assertJsonPath('year', '2026-2027');
+        $this->assertSame(
+            ['2025-2026', '2026-2027'],
+            json_decode((string) DB::table('classes')->where('id', 'C001')->value('school_year_history'), true)
+        );
+        Auth::forgetGuards();
+
+        $this->getJson('/api/grades', $this->auth($teacher))
+            ->assertOk()
+            ->assertJsonPath('grades', []);
+        Auth::forgetGuards();
+
+        $this->putJson('/api/grades/bulk', [
+            'grades' => ['S001' => ['math' => [95, 95, 95, 95]]],
+            'observations' => ['S001' => ['math' => 'New year']],
+        ], $this->auth($teacher))->assertOk();
+        $this->assertDatabaseCount('grades', 2);
+        Auth::forgetGuards();
+
+        $parent = $this->makeUser('parent', 'P001', 'parent@example.test');
+        $this->getJson('/api/dashboard', $this->auth($parent))
+            ->assertOk()
+            ->assertJsonPath('children.0.schoolYear', '2026-2027')
+            ->assertJsonPath('children.0.grades.math', [95, 95, 95, 95])
+            ->assertJsonPath('children.0.attendance.total', 0);
     }
 
     public function test_attendance_is_scoped_and_replacements_keep_correct_totals(): void

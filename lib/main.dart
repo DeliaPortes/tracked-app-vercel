@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:file_picker/file_picker.dart';
@@ -12,7 +13,10 @@ import 'package:webview_flutter_android/webview_flutter_android.dart';
 import 'data/tracked_api_client.dart';
 import 'services/push_notification_service.dart';
 
-const _apiBaseUrl = String.fromEnvironment('TRACKED_API_BASE_URL');
+const _apiBaseUrl = String.fromEnvironment(
+  'TRACKED_API_BASE_URL',
+  defaultValue: 'http://127.0.0.1:8000/api',
+);
 const _tokenStorageKey = 'tracked_access_token';
 
 @pragma('vm:entry-point')
@@ -20,34 +24,55 @@ Future<void> _firebaseMessagingBackgroundHandler(RemoteMessage message) async {
   await Firebase.initializeApp();
 }
 
-Future<void> main() async {
+void main() {
   WidgetsFlutterBinding.ensureInitialized();
-  PushNotificationService? pushNotifications;
-
-  try {
-    await Firebase.initializeApp();
-    FirebaseMessaging.onBackgroundMessage(_firebaseMessagingBackgroundHandler);
-    pushNotifications = await PushNotificationService.create();
-  } on FirebaseException catch (error) {
-    debugPrint(
-      'TrackEd Firebase setup failed: ${error.code}: ${error.message}',
-    );
-  }
-
-  runApp(
-    TrackEdApp(api: TrackedApiClient(), pushNotifications: pushNotifications),
-  );
+  runApp(TrackEdApp(api: TrackedApiClient()));
 }
 
-class TrackEdApp extends StatelessWidget {
-  const TrackEdApp({
-    required this.api,
-    required this.pushNotifications,
-    super.key,
-  });
+class TrackEdApp extends StatefulWidget {
+  const TrackEdApp({required this.api, super.key});
 
   final TrackedApiClient api;
-  final PushNotificationService? pushNotifications;
+
+  @override
+  State<TrackEdApp> createState() => _TrackEdAppState();
+}
+
+class _TrackEdAppState extends State<TrackEdApp> {
+  PushNotificationService? _pushNotifications;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      unawaited(_initializePushNotifications());
+    });
+  }
+
+  Future<void> _initializePushNotifications() async {
+    try {
+      await Firebase.initializeApp().timeout(const Duration(seconds: 10));
+      FirebaseMessaging.onBackgroundMessage(
+        _firebaseMessagingBackgroundHandler,
+      );
+      final service = await PushNotificationService.create().timeout(
+        const Duration(seconds: 10),
+      );
+      if (mounted) {
+        setState(() => _pushNotifications = service);
+      }
+    } on FirebaseException catch (error) {
+      debugPrint(
+        'TrackEd Firebase setup failed: ${error.code}: ${error.message}',
+      );
+    } on PlatformException catch (error) {
+      debugPrint('TrackEd Firebase platform setup failed: $error');
+    } on MissingPluginException catch (error) {
+      debugPrint('TrackEd Firebase plugin is unavailable: $error');
+    } on TimeoutException catch (error) {
+      debugPrint('TrackEd optional push setup timed out: $error');
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -62,7 +87,10 @@ class TrackEdApp extends StatelessWidget {
         useMaterial3: true,
         scaffoldBackgroundColor: const Color(0xFFF5F4F0),
       ),
-      home: TrackEdWebView(api: api, pushNotifications: pushNotifications),
+      home: TrackEdWebView(
+        api: widget.api,
+        pushNotifications: _pushNotifications,
+      ),
     );
   }
 }
