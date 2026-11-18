@@ -2,6 +2,8 @@ FROM php:8.3-apache
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends libonig-dev libsodium-dev unzip \
+    && groupadd --gid 1000 render-secrets \
+    && usermod --append --groups render-secrets www-data \
     && docker-php-ext-install mbstring pdo_mysql sodium opcache \
     && a2enmod rewrite headers \
     && printf 'upload_max_filesize=5M\npost_max_size=6M\n' > /usr/local/etc/php/conf.d/tracked-uploads.ini \
