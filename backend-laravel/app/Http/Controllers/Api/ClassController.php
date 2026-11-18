@@ -64,6 +64,12 @@ class ClassController extends Controller
 
     public function updateMySchoolYear(Request $request): JsonResponse
     {
+        if ($request->user()->role !== 'teacher') {
+            return response()->json([
+                'error' => 'Only teachers can update their assigned school year.',
+            ], 403);
+        }
+
         $data = $request->validate([
             'year' => ['required', 'string', 'regex:/^\d{4}-\d{4}$/'],
         ]);
@@ -71,7 +77,9 @@ class ClassController extends Controller
         $teacher = DB::table('teachers')
             ->where('id', $teacherId)
             ->first(['grade', 'section']);
-        abort_if(! $teacher || ! $teacher->grade || ! $teacher->section, 403, 'No assigned class was found.');
+        if (! $teacher || ! $teacher->grade || ! $teacher->section) {
+            return response()->json(['error' => 'No assigned class was found.'], 403);
+        }
 
         $query = DB::table('classes')
             ->where('grade', $teacher->grade)
@@ -80,7 +88,9 @@ class ClassController extends Controller
             ->whereNotNull('teacher_id')
             ->where('teacher_id', '<>', $teacherId)
             ->exists();
-        abort_if($ownedByAnotherTeacher, 403, 'This class is assigned to another teacher.');
+        if ($ownedByAnotherTeacher) {
+            return response()->json(['error' => 'This class is assigned to another teacher.'], 403);
+        }
 
         $class = (clone $query)
             ->where(function ($classes) use ($teacherId): void {

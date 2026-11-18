@@ -15,8 +15,18 @@ class GradeService
         ['letter' => 'A', 'value' => 95, 'name' => 'Advancing (Namumukod-tangi)'],
         ['letter' => 'B', 'value' => 85, 'name' => 'Benchmarking (Naipamamalas)'],
         ['letter' => 'C', 'value' => 75, 'name' => 'Connecting (Natutungo)'],
-        ['letter' => 'D', 'value' => 65, 'name' => 'Developing (Nagpapaunlad)'],
-        ['letter' => 'E', 'value' => 55, 'name' => 'Emerging (Nagsisimula)'],
+        [
+            'letter' => 'D',
+            'value' => 65,
+            'name' => 'Developing (Nagpapaunlad)',
+            'description' => 'Demonstrates emerging skills, understanding, and values; requires regular guidance, practice, and support to improve performance.',
+        ],
+        [
+            'letter' => 'E',
+            'value' => 55,
+            'name' => 'Emerging (Nagsisimula)',
+            'description' => 'Beginning to demonstrate basic skills, understanding, and values; requires close supervision, structured support, and targeted intervention.',
+        ],
     ];
 
     public function __construct(private readonly StudentAccess $studentAccess) {}
@@ -115,7 +125,7 @@ class GradeService
                         }
 
                         $messageBody = $grade1Level
-                            ? "{$student->name} received Grade 1 performance level {$grade1Level['letter']} - {$grade1Level['name']} in ".ucfirst($subject)." for {$quarterLabel}. Additional support may be needed."
+                            ? "{$student->name} received a descriptive rating of {$grade1Level['name']} in ".ucfirst($subject)." for {$quarterLabel}. {$grade1Level['description']}"
                             : "{$student->name} received a score of {$score} in ".ucfirst($subject)." for {$quarterLabel}, which is below the passing mark of 75.";
 
                         DB::table('messages')->insert([

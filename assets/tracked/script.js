@@ -949,11 +949,10 @@ function pgTeacherDash(el){
   const grade1Class = u.grade === 'Grade 1';
   const lowCount = myStudents.filter(s=>{
     const g=STATE.grades[s.id];
-    return g&&STATE.subjects.some(sub=>{
-      const score=gradeAverage(s,g[sub]);
-      return score !== null && (grade1Class
-        ? ['D','E'].includes(gradeDisplay(s,score))
-        : score<75);
+    const subjects=STATE.subjectSets[s.grade]||STATE.subjects;
+    return g&&subjects.some(sub=>{
+      const score=grade1Class?safeAverage(g[sub]):gradeAverage(s,g[sub]);
+      return score !== null && score<75;
     });
   }).length;
   const totPres = myStudents.reduce((a,s)=>{const at=STATE.attendance[s.id];return a+(at?at.present+(at.half_day||0)*0.5:0);},0);
@@ -982,7 +981,7 @@ function pgTeacherDash(el){
   <div class="stats-grid">
     <div class="stat-card"><div class="stat-lbl">My Students</div><div class="stat-val green">${myStudents.length}</div><div class="stat-foot">${u.grade} – ${u.section}</div><div class="stat-bar"><div class="stat-bar-f" style="width:100%;background:var(--green)"></div></div></div>
     <div class="stat-card"><div class="stat-lbl">Class Average</div><div class="stat-val ${clsAvg>=85?'green':clsAvg>=75?'amber':'red'}">${grade1Class?gradeDisplay({grade:u.grade},clsAvg):clsAvg}</div><div class="stat-foot">${grade1Class?grade1Descriptor(gradeDisplay({grade:u.grade},clsAvg))?.name||'No grades recorded':glabel(clsAvg)}</div><div class="stat-bar"><div class="stat-bar-f" style="width:${clsAvg}%;background:${gcol(clsAvg)}"></div></div></div>
-    <div class="stat-card"><div class="stat-lbl">${grade1Class?'Needs Support':'Need Attention'}</div><div class="stat-val ${lowCount>0?'red':'green'}">${lowCount}</div><div class="stat-foot">${grade1Class?'Developing / Emerging students':'Students below 75'}</div><div class="stat-bar"><div class="stat-bar-f" style="width:${myStudents.length?lowCount/myStudents.length*100:0}%;background:var(--red)"></div></div></div>
+    <div class="stat-card"><div class="stat-lbl">${grade1Class?'Needs Support':'Need Attention'}</div><div class="stat-val ${lowCount>0?'red':'green'}">${lowCount}</div><div class="stat-foot">${grade1Class?'Students with a subject below target':'Students below 75'}</div><div class="stat-bar"><div class="stat-bar-f" style="width:${myStudents.length?lowCount/myStudents.length*100:0}%;background:var(--red)"></div></div></div>
     <div class="stat-card"><div class="stat-lbl">Unread Messages</div><div class="stat-val ${unread>0?'amber':'green'}">${unread}</div><div class="stat-foot">Parent messages</div><div class="stat-bar"><div class="stat-bar-f" style="width:${Math.min(unread*15,100)}%;background:var(--amber)"></div></div></div>
   </div>
 

@@ -247,18 +247,30 @@ class ApiAcademicRecordsTest extends TestCase
         ], $this->auth($teacher))->assertUnprocessable();
         $this->assertDatabaseMissing('grades', ['student_id' => 'S001', 'subject' => 'math']);
 
-        $payload = ['q1' => 65, 'q2' => 85, 'q3' => 95, 'q4' => 75];
+        $payload = ['q1' => 65, 'q2' => 55, 'q3' => 75, 'q4' => 0];
         $this->putJson('/api/grades/S001/math', $payload, $this->auth($teacher))
             ->assertOk()
-            ->assertJsonPath('scores', [65, 85, 95, 75]);
+            ->assertJsonPath('scores', [65, 55, 75, 0]);
         $this->assertDatabaseHas('messages', [
             'subject' => 'Academic Alert: S001 - Math (Q1)',
-            'body' => 'Child One received Grade 1 performance level D - Developing (Nagpapaunlad) in Math for Q1. Additional support may be needed.',
+            'body' => 'Child One received a descriptive rating of Developing (Nagpapaunlad) in Math for Q1. Demonstrates emerging skills, understanding, and values; requires regular guidance, practice, and support to improve performance.',
         ]);
+        $this->assertDatabaseHas('messages', [
+            'subject' => 'Academic Alert: S001 - Math (Q2)',
+            'body' => 'Child One received a descriptive rating of Emerging (Nagsisimula) in Math for Q2. Beginning to demonstrate basic skills, understanding, and values; requires close supervision, structured support, and targeted intervention.',
+        ]);
+        $this->assertDatabaseCount('messages', 2);
         Mail::assertQueued(AcademicAlertMail::class, fn (AcademicAlertMail $mail): bool => str_contains(
             $mail->alertBody,
-            'performance level D - Developing (Nagpapaunlad)'
+            'descriptive rating of Developing (Nagpapaunlad)'
         ));
+        Mail::assertQueued(AcademicAlertMail::class, fn (AcademicAlertMail $mail): bool => str_contains(
+            $mail->alertBody,
+            'descriptive rating of Emerging (Nagsisimula)'
+        ));
+        $this->assertStringNotContainsString('75', DB::table('messages')
+            ->where('subject', 'Academic Alert: S001 - Math (Q1)')
+            ->value('body'));
 
         Auth::forgetGuards();
         $this->putJson('/api/grades/S003/math', [
@@ -492,6 +504,22 @@ class ApiAcademicRecordsTest extends TestCase
             ->assertNotFound();
         $this->assertDatabaseCount('teachers', 3);
         $this->assertDatabaseCount('users', 2);
+    }
+
+    public function test_only_teachers_can_update_their_school_year(): void
+    {
+        $this->seedClassroom();
+        $parent = $this->makeUser('parent', 'P001', 'parent@example.test');
+        $unassignedTeacher = $this->makeUser('teacher', 'T099', 'unassigned@example.test');
+
+        $this->patchJson('/api/classes/school-year', ['year' => '2026-2027'], $this->auth($parent))
+            ->assertForbidden()
+            ->assertExactJson(['error' => 'Only teachers can update their assigned school year.']);
+        Auth::forgetGuards();
+        $this->patchJson('/api/classes/school-year', ['year' => '2026-2027'], $this->auth($unassignedTeacher))
+            ->assertForbidden()
+            ->assertExactJson(['error' => 'No assigned class was found.']);
+        $this->assertDatabaseCount('classes', 0);
     }
 
     private function seedClassroom(): void

@@ -6,13 +6,29 @@
  */
 
 function notify_parent_of_failing_grade($pdo, $studentId, $subject, $quarter, $score, $teacherName) {
-    if ($score <= 0 || $score >= 75) return;
-
-    $stmt = $pdo->prepare('SELECT s.name, s.parent_id, p.name AS parent_name
+    $stmt = $pdo->prepare('SELECT s.name, s.parent_id, s.grade, p.name AS parent_name
         FROM students s LEFT JOIN parents p ON p.id = s.parent_id WHERE s.id = ?');
     $stmt->execute([$studentId]);
     $student = $stmt->fetch();
     if (!$student || !$student['parent_id']) return;
+
+    $grade1Rating = null;
+    if ($student['grade'] === 'Grade 1') {
+        if ($score <= 0 || $score >= 70) return;
+        $grade1Rating = $score >= 60
+            ? [
+                'letter' => 'D',
+                'name' => 'Developing (Nagpapaunlad)',
+                'description' => 'Demonstrates emerging skills, understanding, and values; requires regular guidance, practice, and support to improve performance.',
+            ]
+            : [
+                'letter' => 'E',
+                'name' => 'Emerging (Nagsisimula)',
+                'description' => 'Beginning to demonstrate basic skills, understanding, and values; requires close supervision, structured support, and targeted intervention.',
+            ];
+    } elseif ($score <= 0 || $score >= 75) {
+        return;
+    }
 
     $subjectLabel = ucfirst($subject);
     $messageSubject = "Academic Alert: {$student['name']} - {$subjectLabel} ({$quarter})";
@@ -20,10 +36,15 @@ function notify_parent_of_failing_grade($pdo, $studentId, $subject, $quarter, $s
     $exists->execute([$student['parent_id'], $studentId, $messageSubject]);
     if ($exists->fetch()) return;
 
-    $body = "This is an automated notification from TrackEd.\n\n"
-        . "{$student['name']} received a score of {$score} in {$subjectLabel} for {$quarter}, "
-        . "which is below the passing mark of 75.\n\n"
-        . "Please coordinate with {$teacherName} to discuss how to support the student's progress.";
+    $body = "This is an automated notification from TrackEd.\n\n";
+    if ($grade1Rating) {
+        $body .= "{$student['name']} received a descriptive rating of {$grade1Rating['name']} in {$subjectLabel} for {$quarter}.\n\n"
+            . "{$grade1Rating['description']}\n\n";
+    } else {
+        $body .= "{$student['name']} received a score of {$score} in {$subjectLabel} for {$quarter}, "
+            . "which is below the passing mark of 75.\n\n";
+    }
+    $body .= "Please coordinate with {$teacherName} to discuss how to support the student's progress.";
 
     $stmt = $pdo->prepare('INSERT INTO messages
         (from_role,from_id,from_name,to_role,to_id,subject,body,date,time,is_read,student_id,thread_id)

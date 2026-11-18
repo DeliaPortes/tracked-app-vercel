@@ -92,8 +92,7 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::apiResource('parents', ParentController::class)
         ->except(['index', 'show']);
 
-    Route::patch('/classes/school-year', [ClassController::class, 'updateMySchoolYear'])
-        ->middleware('role:teacher');
+    Route::patch('/classes/school-year', [ClassController::class, 'updateMySchoolYear']);
     Route::apiResource('classes', ClassController::class)
         ->only(['index']);
     Route::apiResource('classes', ClassController::class)
