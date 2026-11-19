@@ -4212,12 +4212,24 @@ function pgReports(el){
     downloadClassPerformancePdf(sections);
   };
 
-  window.downloadAttendancePDF = function(){
+  window.downloadAttendancePDF = async function(){
+    if(typeof api !== 'undefined' && api.hasToken()){
+      try{
+        const refreshed=await api.getAttendance();
+        STATE.attendance=Object.fromEntries(Object.entries(refreshed).map(([studentId,record])=>{
+          const {days,...totals}=record; return [studentId,totals];
+        }));
+        STATE.attendanceDays=Object.fromEntries(Object.entries(refreshed).map(([studentId,record])=>[studentId,record.days||{}]));
+      }catch(error){
+        toast(error.message||'The latest attendance data could not be loaded.','error');
+        return;
+      }
+    }
     const header=['Name','Present','Absent','Late','Half-day','Total Days','Rate %'];
     const rows=[header];
     myStudents.forEach(s=>{
       const at = STATE.attendance[s.id]||{present:0,absent:0,late:0,total:0};
-      const rate = at.total?Math.round(at.present/at.total*100):0;
+      const rate = at.total?Math.round((at.present+(at.half_day||0)*0.5)/at.total*100):0;
       rows.push([s.name, at.present, at.absent, at.late, at.half_day||0, at.total, rate+'%']);
     });
     downloadPdf('attendance_report.pdf','Attendance Report',header,rows);

@@ -90,38 +90,37 @@ class AttendanceService
                 );
                 $existing = $existingRecord->status ?? null;
 
-                $delta = array_fill_keys(['present', 'absent', 'half_day', 'tardy', 'late'], 0);
-                foreach (self::STATUSES[$existing] ?? [] as $field => $amount) {
-                    $delta[$field] -= $amount;
-                }
-                foreach (self::STATUSES[$status] as $field => $amount) {
-                    $delta[$field] += $amount;
-                }
-
                 DB::table('attendance_records')->updateOrInsert(
                     ['student_id' => $studentId, 'attendance_date' => $date],
                     ['status' => $status, 'school_year' => $schoolYear]
                 );
 
-                $summary = DB::table('attendance')
+                $totals = [
+                    'present' => 0,
+                    'absent' => 0,
+                    'half_day' => 0,
+                    'tardy' => 0,
+                    'late' => 0,
+                    'total' => 0,
+                ];
+                $recordsForStudent = DB::table('attendance_records')
                     ->where('student_id', $studentId)
-                    ->lockForUpdate()
-                    ->first();
-
-                if (! $summary) {
-                    DB::table('attendance')->insert(['student_id' => $studentId]);
-                    $summary = DB::table('attendance')
-                        ->where('student_id', $studentId)
-                        ->lockForUpdate()
-                        ->first();
+                    ->where(function ($query) use ($schoolYear): void {
+                        if ($schoolYear === null) {
+                            $query->whereNull('school_year');
+                        } else {
+                            $query->where('school_year', $schoolYear);
+                        }
+                    })
+                    ->get(['status']);
+                foreach ($recordsForStudent as $record) {
+                    foreach (self::STATUSES[$record->status] ?? [] as $field => $amount) {
+                        $totals[$field] += $amount;
+                    }
+                    $totals['total']++;
                 }
 
-                $totals = [];
-                foreach ($delta as $field => $amount) {
-                    $totals[$field] = max(0, (int) $summary->{$field} + $amount);
-                }
-                $totals['total'] = (int) $summary->total + ($existing === null ? 1 : 0);
-
+                DB::table('attendance')->insertOrIgnore(['student_id' => $studentId]);
                 DB::table('attendance')
                     ->where('student_id', $studentId)
                     ->update($totals);
