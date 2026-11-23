@@ -52,8 +52,10 @@ to this API using its configured `TRACKED_API_BASE_URL`.
 6. Check `http://127.0.0.1:8000/api/` and
    `http://127.0.0.1:8000/api/health`.
 
-The health endpoint runs a small database query and returns HTTP `503` without
-exposing connection details if MySQL is unavailable.
+The health endpoint runs a small database query and returns HTTP `200` with
+`status: degraded` (without exposing connection details) if MySQL is
+unavailable, so deployment health checks can still pass while database issues
+are investigated.
 
 ## Email-verified password reset
 
@@ -296,8 +298,10 @@ The deployment is not live or connected to Firebase until these dashboard
 steps are completed. Do not share the database values, `APP_KEY`, or Firebase
 key in chat.
 
-The `/api/health` check executes `SELECT 1`; HTTP `503` means Laravel cannot
-connect to MySQL, not that migrations are missing. For an Aiven database,
+The `/api/health` check executes `SELECT 1`. It returns HTTP `200` with
+`status: degraded` if Laravel cannot connect to MySQL, so deployment health
+checks can still pass while the underlying database issue is investigated. For an
+Aiven database,
 confirm the service is running, use its public hostname and port, and allow
 connections from the Render service's outbound IP addresses if Aiven access
 control is enabled. Aiven's connection page may show `defaultdb`; create

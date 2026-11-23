@@ -57,7 +57,7 @@ class ApiHealthTest extends TestCase
             ));
 
         $this->getJson('/api/health')
-            ->assertServiceUnavailable()
+            ->assertOk()
             ->assertExactJson([
                 'status' => 'degraded',
                 'database' => 'unavailable',

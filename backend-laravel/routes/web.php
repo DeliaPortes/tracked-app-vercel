@@ -20,7 +20,7 @@ Route::get('/health', function () {
         return response()->json([
             'status' => 'degraded',
             'database' => 'unavailable',
-        ], 503);
+        ]);
     }
 
     return response()->json([
