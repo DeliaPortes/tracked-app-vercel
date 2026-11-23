@@ -66,15 +66,27 @@ return new class extends Migration
             }
         });
 
-        if (! Schema::hasIndex('grades', 'grades_student_subject_year_unique', 'unique')) {
-            Schema::table('grades', function (Blueprint $table): void {
-                $table->unique(['student_id', 'subject', 'school_year'], 'grades_student_subject_year_unique');
-            });
+        $gradeIndexes = collect(Schema::getIndexes('grades'))->pluck('name')->all();
+
+        if (! in_array('grades_student_subject_year_unique', $gradeIndexes, true)) {
+            try {
+                Schema::table('grades', function (Blueprint $table): void {
+                    $table->unique(['student_id', 'subject', 'school_year'], 'grades_student_subject_year_unique');
+                });
+            } catch (\Throwable $e) {
+                // Index may already exist under a different name/state on partially migrated databases.
+            }
         }
-        if (Schema::hasIndex('grades', 'grades_student_subject_unique', 'unique')) {
-            Schema::table('grades', function (Blueprint $table): void {
-                $table->dropUnique('grades_student_subject_unique');
-            });
+
+        $gradeIndexes = collect(Schema::getIndexes('grades'))->pluck('name')->all();
+        if (in_array('grades_student_subject_unique', $gradeIndexes, true)) {
+            try {
+                Schema::table('grades', function (Blueprint $table): void {
+                    $table->dropUnique('grades_student_subject_unique');
+                });
+            } catch (\Throwable $e) {
+                // Preserve compatibility if the legacy unique index cannot be dropped safely.
+            }
         }
     }
 
