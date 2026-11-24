@@ -4225,16 +4225,22 @@ function pgReports(el){
         return;
       }
     }
+    const role=STATE.currentUser.role;
+    const reportStudents=role==='teacher'
+      ? STATE.students.filter(s=>s.section===STATE.currentUser.section&&s.grade===STATE.currentUser.grade&&s.status==='active')
+      : role==='admin'
+        ? STATE.students.filter(s=>STATE.attendance[s.id])
+        : myStudents;
     const header=['Name','Present','Absent','Late','Half-day','Total Days','Rate %'];
     const rows=[header];
-    myStudents.forEach(s=>{
-      const at = STATE.attendance[s.id]||{present:0,absent:0,late:0,total:0};
-      const rate = at.total?Math.round((at.present+(at.half_day||0)*0.5)/at.total*100):0;
-      rows.push([s.name, at.present, at.absent, at.late, at.half_day||0, at.total, rate+'%']);
+    reportStudents.forEach(s=>{
+      const at = STATE.attendance[s.id]||{present:0,absent:0,half_day:0,tardy:0,late:0,total:0};
+      const halfDay = at.half_day || 0;
+      const rate = at.total?Math.round(((at.present||0)+halfDay*0.5)/at.total*100):0;
+      rows.push([s.name, at.present||0, at.absent||0, at.late||0, halfDay, at.total||0, rate+'%']);
     });
     downloadPdf('attendance_report.pdf','Attendance Report',header,rows);
   };
-}
 
 /* ════════════════════════════════════════════════════════════════════════════
    NEW: Honors calculation (DepEd Order No. 8 s.2015 style)
