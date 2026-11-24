@@ -7,6 +7,7 @@ use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Validation\ValidationException;
 use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 
@@ -69,5 +70,21 @@ return Application::configure(basePath: dirname(__DIR__))
             };
 
             return response()->json(['error' => $message], $exception->getStatusCode());
+        });
+
+        $exceptions->render(function (Throwable $exception, Request $request) {
+            if (! $request->is('api/*')) {
+                return null;
+            }
+
+            Log::error('TrackEd API request failed.', [
+                'exception' => $exception,
+                'path' => $request->path(),
+                'method' => $request->method(),
+            ]);
+
+            return response()->json([
+                'error' => 'A server error occurred. Please try again later.',
+            ], 500);
         });
     })->create();

@@ -2,6 +2,41 @@
 
 use Illuminate\Support\Str;
 
+$mysqlSslCa = static function (): ?string {
+    $value = env('MYSQL_ATTR_SSL_CA', env('DB_SSL_CA'));
+    if (! is_string($value)) {
+        return null;
+    }
+
+    $value = trim($value);
+    if ($value === '') {
+        return null;
+    }
+
+    if (str_contains($value, '-----BEGIN')) {
+        $path = storage_path('framework/cache/mysql-ca.pem');
+        $directory = dirname($path);
+        if (! is_dir($directory) && ! @mkdir($directory, 0755, true) && ! is_dir($directory)) {
+            return null;
+        }
+
+        $normalized = str_replace(["\r\n", "\r"], "\n", $value);
+        if (! str_ends_with($normalized, "\n")) {
+            $normalized .= "\n";
+        }
+
+        $existing = @file_get_contents($path);
+        if ($existing !== $normalized) {
+            @file_put_contents($path, $normalized, LOCK_EX);
+            @chmod($path, 0600);
+        }
+
+        return $path;
+    }
+
+    return $value;
+};
+
 return [
 
     /*
@@ -61,7 +96,7 @@ return [
             'options' => extension_loaded('pdo_mysql') ? array_filter([
                 (class_exists(\Pdo\Mysql::class)
                     ? \Pdo\Mysql::ATTR_SSL_CA
-                    : \PDO::MYSQL_ATTR_SSL_CA) => env('MYSQL_ATTR_SSL_CA'),
+                    : \PDO::MYSQL_ATTR_SSL_CA) => $mysqlSslCa(),
             ]) : [],
         ],
 
@@ -83,7 +118,7 @@ return [
             'options' => extension_loaded('pdo_mysql') ? array_filter([
                 (class_exists(\Pdo\Mysql::class)
                     ? \Pdo\Mysql::ATTR_SSL_CA
-                    : \PDO::MYSQL_ATTR_SSL_CA) => env('MYSQL_ATTR_SSL_CA'),
+                    : \PDO::MYSQL_ATTR_SSL_CA) => $mysqlSslCa(),
             ]) : [],
         ],
 
